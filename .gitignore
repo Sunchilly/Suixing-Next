@@ -60,7 +60,8 @@ chan_key.txt
 *.vk1
 session.json
 carstatus_raw.json
-!android/app/src/main/assets/session_seed.json
+# 登录态种子只留在开发机：发布包不带，运行时由首次登录写入本地私有目录
+android/app/src/main/assets/session_seed.json
 
 # --- IDE 状态 / 调试 scratch -------------------------------------------------
 .workbuddy/

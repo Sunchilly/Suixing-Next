@@ -41,22 +41,22 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot'
 
 唯一出处是 `android/app/build.gradle.kts` 的 `versionCode` / `versionName`。
 
-- 无大功能变动不升主次版本，只加修订号（5.2.6 → 5.2.7）。
+- 无大功能变动不升主次版本，只加修订号（5.2.12 → 5.3.0）。
 - `versionCode` 必须严格递增，否则覆盖安装会「版本倒退」被系统拒绝。
 - 应用内「我的」页显示的版本号读的就是这里，改完必须重装确认。
 
 ## 4. 发布一条命令
 
 ```powershell
-pwsh -File tools\publish.ps1 -VerName 5.2.7 -VerCode 153
+pwsh -File tools\publish.ps1 -VerName 5.3.0 -VerCode 315
 ```
 
-脚本按顺序做：校验 CHANGELOG 顶部有对应版本条目 → 构建 → 归档 `dist\随行-UNI-V-v5.2.7.apk` → `git add/commit` → 打 tag `v5.2.7` → 推送 `origin`。
+脚本按顺序做：校验 CHANGELOG 顶部有对应版本条目 → 构建 → 归档 `dist\随行-控车-UNI-V-5.3.0.apk` → `git add/commit` → 打 tag `v5.3.0` → 推送 `origin`。
 
 发布前必须先在 `CHANGELOG.md` 顶部写好：
 
 ```markdown
-## v5.2.7（versionCode 153，一句话标题）
+## v5.3.0（versionCode 315，一句话标题）
 ```
 
 ### 4.1 云端发布（GitHub Actions）
@@ -64,11 +64,11 @@ pwsh -File tools\publish.ps1 -VerName 5.2.7 -VerCode 153
 打 tag 就够，剩下的交给 `.github/workflows/android-release.yml`：
 
 ```powershell
-git tag -a v5.2.7 -m "随行 v5.2.7"
-git push origin v5.2.7
+git tag -a v5.3.0 -m "随行 v5.3.0"
+git push origin v5.3.0
 ```
 
-流水线依次执行：装 SDK 组件（`platforms;android-37.0` / `build-tools;37.0.0` / NDK / CMake）→ 从 Secrets 解码签名证书与口令到 `local/signing/` → `prepare-assets.ps1` → 编译 Release → 归档改名 `Suixing-UNI-V-v5.2.7.apk` → 上传 Actions 产物 → 建 Release → 回填 `update/update.json`（`versionCode/sizeBytes/sha256/apkUrl`）并提交回 `main` → 清理签名材料。
+流水线依次执行：装 SDK 组件（`platforms;android-37.0` / `build-tools;37.0.0` / NDK / CMake）→ 从 Secrets 解码签名证书与口令到 `local/signing/` → `prepare-assets.ps1` → 编译 Release → 归档改名 `Suixing-UNI-V-5.3.0.apk` → 上传 Actions 产物 → 建 Release → 回填 `update/update.json`（`versionCode/sizeBytes/sha256/apkUrl`）并提交回 `main` → 清理签名材料。
 
 仓库 Secrets 只有四个，都由维护者在本机 `gh secret set` 写入，任何人（包括 fork PR）读不到：
 
@@ -95,7 +95,7 @@ pwsh -File tools\sdd-check.ps1
 ## 6. 真机安装与日志
 
 ```powershell
-adb install -r dist\随行-UNI-V-v5.2.7.apk
+adb install -r dist\随行-控车-UNI-V-5.3.0.apk
 adb shell am start -n com.changan.carctrl/.ui.NativeMainActivity
 adb logcat -c; adb logcat | Select-String 'sxgl|sxgltf|sxphoto|CarWidget|CarCtrl'
 ```

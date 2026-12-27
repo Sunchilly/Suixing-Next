@@ -2,9 +2,9 @@
 
 ## 红线（不可违反）
 
-1. **APK 永不内置数字钥匙**。早期版本曾出现 `assets/chan_key.txt` 明文 `CHANVK1`，等于「分享 APK = 交出车钥匙」，已物理删除；Gradle 打包与 `.gitignore` 均排除 `chan_key*` / `*.vk1` / `session_seed.json`。钥匙只能通过云端 mTLS 签发下载到本机，并存入 Android Keystore AES-GCM 加密存储。
+1. **APK 永不内置数字钥匙**。早期版本曾出现 `assets/chan_key.txt` 明文 `CHANVK1`，等于「分享 APK = 交出车钥匙」，已物理删除；Gradle 打包与 `.gitignore` 均排除 `chan_key*` / `*.vk1` / `session_seed.json`。钥匙只能通过云端签名通道签发下载到本机，并存入 Android Keystore AES-GCM 加密存储。
 2. **任何凭证不入库**：账号 token、refresh_token、手机号、控车码 PIN、`CHANVK1` 钥匙串、真实车况快照、`*.sxkey` 许可、`*.jks` 签名密钥、`.env`。
-3. **私有二进制与凭证分开对待**：`local/native/libs/` 的原生库与 `local/native/assets/*.sxkey` 是运行必需件，按 `.gitignore` 白名单入库以便他人可构建；签名密钥（`local/signing/`）、应用凭证（`local/keys/`）与 SDK 一律不入库。原生二进制按约定只对外暴露门面类。
+3. **运行必需件与凭证分开对待**：`local/native/libs/` 的原生库、`local/native/assets/` 的两份许可材料以中性文件名入库（`*.so` / `*.sxkey`），构建时由 `tools\prepare-assets.ps1` 复制并按库内置文件名（`*.cywall`）放进打包目录，保证 clone 后即可构建；签名密钥（`local/signing/`）、接口凭据（`local/keys/`、`assets/appkeys.json`）与 SDK 一律不入库。原生二进制按约定只对外暴露门面类。
 
 ## Git 防线
 
@@ -13,7 +13,7 @@
 ```powershell
 git add -A
 # 检查暂存区是否含敏感文件名
-git diff --cached --name-only | Select-String -Pattern 'chan_key|\.vk1|\.jks|\.sxkey|\.so$|session\.json|carstatus_raw|local/'
+git diff --cached --name-only | Select-String -Pattern 'chan_key|\.vk1|\.jks|\.cywall|session\.json|carstatus_raw|local/'
 # 检查内容
 git grep -nE 'CHANVK1:[A-Za-z0-9]|access_token|client_secret' --cached
 ```
@@ -22,8 +22,8 @@ git grep -nE 'CHANVK1:[A-Za-z0-9]|access_token|client_secret' --cached
 
 ## 已做的防护
 
-- `AndroidManifest.xml`：`allowBackup="false"`、`usesCleartextTraffic="false"`、蓝牙扫描 `neverForLocation`。
-- `web/server.js`（仅本地联调用的可选服务）：静态文件白名单、Host/Origin 校验、移除 `ACAO:*`，防止泄露会话与跨站 CSRF 控车。主客户端不依赖它运行。
+- `AndroidManifest.xml`：`allowBackup="false"`、`usesCleartextTraffic="false"`；蓝牙扫描**不声明** `neverForLocation`（一旦声明，Android 12+ 会把车机那类广播从扫描结果里滤掉），改由 `ACCESS_FINE_LOCATION` 与运行时授权兜底，并在权限被拒后给出设置入口。
+- 应用内不含任何 WebView 页面与本地 HTTP 服务；早期联调用的可选本地服务已随原生 UI 改造移除。
 - 登录页品牌中性化为「随行」，仅保留「请用长安汽车账号登录」账号归属提示。
 - `BleEngine` 只把通过「本机数字钥匙双向认证 9000」的地址写入本地地址池，防止误存普通 BLE 设备或他人车辆地址；代码内无任何写死车机 MAC。
 
