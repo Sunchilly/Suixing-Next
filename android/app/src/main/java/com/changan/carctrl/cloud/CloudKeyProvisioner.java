@@ -101,7 +101,7 @@ public final class CloudKeyProvisioner {
         this.cy = new SxKeyControllerBridge() {
             private final SXCARKController c = new SXCARKController();
             public int init(String dir, ContextWrapper cw, String license) { return c.SXCARKWrapperInit(dir, cw, license); }
-            public String sxkeyId() { try { return c.SXCARKWrapperGetSXKeyId(); } catch (Throwable t) { return null; } }
+            public String sxkeyId() { try { return c.SXCARKWrapperGetSXCARKId(); } catch (Throwable t) { return null; } }
             public int saveWrappedKey(byte[] k, int n) { return c.saveWrappedKey(k, n); }
             public int savePrivateKey(byte[] k, int n) { return c.savePrivateKey(k, n); }
             public int saveKcom(byte[] k, int n, int idx) { return c.saveKcom(k, n, idx); }

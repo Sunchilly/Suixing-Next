@@ -42,7 +42,7 @@ public final class SXCARKController {
 
     public native String SXCARKWrapperGetBuildVersion();
 
-    public native String SXCARKWrapperGetSXKeyId();
+    public native String SXCARKWrapperGetSXCARKId();
 
     public native boolean SXCARKWrapperIsRegistered();
 

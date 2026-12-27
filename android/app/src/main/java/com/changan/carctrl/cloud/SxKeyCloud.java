@@ -99,7 +99,7 @@ public final class SxKeyCloud {
         String id = "";
         for (int i = 0; i < 3 && id.isEmpty(); i++) {
             try {
-                String v = engine.SXCARKWrapperGetSXKeyId();
+                String v = engine.SXCARKWrapperGetSXCARKId();
                 if (v != null) id = v;
             } catch (Throwable t) {
                 log("getSXKeyId 异常：" + t);
