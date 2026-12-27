@@ -176,54 +176,6 @@ public class ApiBridge {
         if (extra != null) System.arraycopy(extra, 0, all, base, extra.length);
         return all;
     }
-
-    /**
-     * OSTSP 签名请求：
-     * sha256(appId&clientId&nonce&timestamp&排序参数&appSecret).toUpperCase()
-     */
-    private JSONObject signedRequest(String path, JSONObject data) throws Exception {
-        TreeMap<String, String> sorted = new TreeMap<>();
-        Iterator<String> it = data.keys();
-        while (it.hasNext()) {
-            String k = it.next();
-            Object v = data.opt(k);
-            if (v == null || v == JSONObject.NULL) continue;
-            if (v instanceof Map || v instanceof org.json.JSONObject || v instanceof org.json.JSONArray) {
-                sorted.put(k, v.toString());
-            } else {
-                sorted.put(k, String.valueOf(v));
-            }
-        }
-        StringBuilder flat = new StringBuilder();
-        for (Map.Entry<String, String> e : sorted.entrySet()) {
-            flat.append(e.getKey()).append('=').append(e.getValue()).append('&');
-        }
-        long ts = System.currentTimeMillis();
-        StringBuilder nonce = new StringBuilder();
-        SecureRandom rnd = new SecureRandom();
-        for (int i = 0; i < 6; i++) nonce.append(SIGN_CHARS.charAt(rnd.nextInt(SIGN_CHARS.length())));
-        String clientId = sp.getString("vin", "");
-        if (clientId.isEmpty()) clientId = "123456";
-        String raw = "appId=" + kAppId + "&clientId=" + clientId + "&nonce=" + nonce +
-            "&timestamp=" + ts + "&" + flat + "appSecret=" + kAppSecret;
-        byte[] md = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
-        StringBuilder hex = new StringBuilder();
-        for (byte b : md) hex.append(String.format("%02X", b & 0xff));
-        String sign = hex.toString();
-
-        String[][] hs = headersWith(new String[][]{
-                {"timestamp", String.valueOf(ts)},
-                {"nonce", nonce.toString()},
-                {"appid", kAppId},
-                {"clientId", clientId},
-                {"sign", sign},
-        });
-        Http.Res res = Http.send(OSTSP + path, "POST", "application/json",
-                data.toString().getBytes(StandardCharsets.UTF_8), hs, netTimeoutMs);
-        try { return new JSONObject(res.body); }
-        catch (Exception e) { return new JSONObject().put("raw", res.body); }
-    }
-
     // ---------- RSA-OAEP(SHA-256, MGF1-SHA256) ----------
     private static String encryptCmd(JSONObject plain, String publicKeyBase64) throws Exception {
         String b64 = publicKeyBase64.replaceAll("\\s", "")

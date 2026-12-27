@@ -395,19 +395,6 @@ public final class V2KeyProvisioner {
         if (key.isEmpty()) throw new IllegalStateException("服务端公钥为空: " + r);
         return key;
     }
-
-    /** 明文表单 POST：token + 各字段平铺（部分 dk 接口不吃加密信封 s） */
-    private JSONObject postPlain(String path, String token, TreeMap<String, Object> fields) throws Exception {
-        StringBuilder sb = new StringBuilder("token=").append(URLEncoder.encode(token, "UTF-8"));
-        for (Map.Entry<String, Object> e : fields.entrySet()) {
-            Object v = e.getValue();
-            if (v == null) continue;
-            sb.append('&').append(URLEncoder.encode(e.getKey(), "UTF-8"))
-              .append('=').append(URLEncoder.encode(String.valueOf(v), "UTF-8"));
-        }
-        return http("POST", HOST + path, sb.toString());
-    }
-
     private JSONObject post(String path, String token, PublicKey serverKey, TreeMap<String, Object> raw) throws Exception {
         TreeMap<String, Object> params = new TreeMap<>(raw);
         params.put("nonce", V2Protocol.createNonce());
@@ -770,15 +757,6 @@ public final class V2KeyProvisioner {
         if (info.isEmpty()) info = V2Crypto.bytesToHex(plain, false);
         return new String[]{normalizeHex(id), normalizeHex(info)};
     }
-
-    private static String pickCardId(JSONObject picked, byte[] plain) {
-        return pickCard(picked, plain)[0];
-    }
-
-    private static String pickCardInfo(byte[] plain) {
-        return pickCard(null, plain)[1];
-    }
-
     private static String pickDKey(byte[] plain) {
         String text = new String(plain, StandardCharsets.UTF_8).trim();
         if (isHex(text) && text.length() >= 32) return text.substring(0, 32).toLowerCase();
@@ -794,60 +772,6 @@ public final class V2KeyProvisioner {
         }
         return "";
     }
-
-    // ---------------------------------------------------------------- util
-
-    /**
-     * CCC 车主钥匙激活第一步：`/app2/api/dk/ccc/activate-key`。
-     * 标准流程为「钥匙下载完 → 人在车上、整车上电 → 点连接车辆蓝牙 → 激活」，
-     * 服务端会同时把配对口令下发给车机（无需车内输入）。返回服务端原始应答。
-     */
-    public JSONObject cccActivate() throws Exception {
-        String token = carPrefs().getString("token", "");
-        String carId = carPrefs().getString("carId", "");
-        if (token == null || token.isEmpty()) throw new IllegalStateException("未登录");
-        String url = HOST + "/app2/api/dk/ccc/activate-key?token=" + URLEncoder.encode(token, "UTF-8")
-                + "&carId=" + URLEncoder.encode(carId, "UTF-8");
-        return httpJson("POST", url, "{}");
-    }
-
-    private JSONObject httpJson(String method, String url, String json) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setRequestMethod(method);
-        c.setConnectTimeout(15000);
-        c.setReadTimeout(25000);
-        c.setRequestProperty("User-Agent", "okhttp/4.12.0");
-        c.setRequestProperty("Accept", "application/json");
-        addOfficialHeaders(c, null);
-        if (json != null) {
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            byte[] b = json.getBytes(StandardCharsets.UTF_8);
-            c.setRequestProperty("Content-Length", String.valueOf(b.length));
-            OutputStream os = c.getOutputStream();
-            os.write(b);
-            os.flush();
-            os.close();
-        }
-        int code = c.getResponseCode();
-        InputStream in = code >= 200 && code < 400 ? c.getInputStream() : c.getErrorStream();
-        String data = "";
-        if (in != null) {
-            BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) sb.append(line);
-            br.close();
-            data = sb.toString();
-        }
-        c.disconnect();
-        try {
-            return new JSONObject(data).put("_http", code);
-        } catch (Exception e) {
-            return new JSONObject().put("raw", data).put("_http", code);
-        }
-    }
-
     private JSONObject http(String method, String url, String form) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setRequestMethod(method);

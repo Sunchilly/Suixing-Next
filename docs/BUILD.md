@@ -105,7 +105,7 @@ adb logcat -c; adb logcat | Select-String 'sxgl|sxgltf|sxphoto|CarWidget|CarCtrl
 - 3D 首帧：`sxgltf` 打节点/网格/材质数与漆件、后视镜件明细
 - 相册：`sxphoto` 打聚合条数、翻页数与车内识别数
 - 小组件：`CarWidget` 打渲染失败与指令下发
-- 蓝牙：`CarCtrlScan`（扫描）、`CarCtrlBle`（链路与认证）
+- 蓝牙：`CarCtrlBle`（链路与认证）、`CarCtrlNear`（近车判定与自动锁）
 
 ## 7. 验收清单
 

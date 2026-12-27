@@ -60,14 +60,6 @@ public final class DigitalKeyMaterial {
             throw new IllegalArgumentException("钥匙 Base64 格式错误", e2);
         }
     }
-
-    public static DigitalKeyMaterial signingSeed(String str) {
-        if (str == null) {
-            str = "";
-        }
-        return new DigitalKeyMaterial("", "", "", 0, "", "", "", str, "");
-    }
-
     public boolean isValid() {
         return (this.wrapKey.isEmpty() || this.kcom.isEmpty() || this.krIndex < 0 || this.discoveryValue.isEmpty() || this.serialNumber.isEmpty() || this.personId.isEmpty() || this.sxKeyId.isEmpty()) ? false : true;
     }
@@ -106,9 +98,5 @@ public final class DigitalKeyMaterial {
             return "****";
         }
         return str.substring(0, 2) + "***" + str.substring(str.length() - 2);
-    }
-
-    public static String normalizeCommand(String str) {
-        return str == null ? "" : str.trim().toUpperCase(Locale.ROOT).replace("-", "_").replace(" ", "_");
     }
 }

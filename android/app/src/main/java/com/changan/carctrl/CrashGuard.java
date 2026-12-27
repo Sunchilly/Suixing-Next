@@ -66,23 +66,4 @@ public final class CrashGuard {
         }
         SxLog.e(TAG, "crash saved -> " + f.getAbsolutePath());
     }
-
-    /** 取上一次崩溃记录；没有则返回空串。 */
-    public static String readLast(Context context) {
-        try {
-            File f = new File(context.getApplicationContext().getFilesDir(), FILE_NAME);
-            if (!f.exists()) return "";
-            byte[] b = new byte[(int) Math.min(f.length(), 64 * 1024)];
-            java.io.FileInputStream in = new java.io.FileInputStream(f);
-            try {
-                int n = in.read(b);
-                return n <= 0 ? "" : new String(b, 0, n, "UTF-8");
-            } finally {
-                in.close();
-            }
-        } catch (Throwable t) {
-            SxLog.quiet("CrashGuard.read", t);
-            return "";
-        }
-    }
 }

@@ -65,32 +65,6 @@ public final class EngineSelfTest {
                 failed++;
             }
         }
-
-        void bytesPrefix(String fn, String tag, Object nativeVal, byte[] javaVal, int prefix) {
-            if (nativeVal instanceof Throwable) {
-                add(fn, tag, false, str(nativeVal), hex(javaVal));
-                failed++;
-                return;
-            }
-            byte[] nav = (byte[]) nativeVal;
-            boolean eq = nav != null && javaVal != null && nav.length == javaVal.length;
-            if (eq) {
-                int n = Math.min(prefix, nav.length);
-                for (int i = 0; i < n; i++) {
-                    if (nav[i] != javaVal[i]) {
-                        eq = false;
-                        break;
-                    }
-                }
-            }
-            add(fn, tag, eq, hex(nav), hex(javaVal));
-            if (eq) {
-                passed++;
-            } else {
-                failed++;
-            }
-        }
-
         void intVal(String fn, String tag, Object nativeVal, int javaVal) {
             boolean eq = nativeVal instanceof Integer && ((Integer) nativeVal).intValue() == javaVal;
             add(fn, tag, eq, nativeVal instanceof Integer ? hexInt((Integer) nativeVal) : str(nativeVal), hexInt(javaVal));
@@ -100,17 +74,6 @@ public final class EngineSelfTest {
                 failed++;
             }
         }
-
-        void boolVal(String fn, String tag, Object nativeVal, boolean expected) {
-            boolean eq = (nativeVal == null && !expected) || (nativeVal instanceof Boolean && ((Boolean) nativeVal).booleanValue() == expected);
-            add(fn, tag, eq, str(nativeVal), String.valueOf(expected));
-            if (eq) {
-                passed++;
-            } else {
-                failed++;
-            }
-        }
-
         void add(String fn, String tag, boolean match, String a, String b) {
             try {
                 JSONObject o = new JSONObject();

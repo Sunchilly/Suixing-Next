@@ -43,19 +43,6 @@ public final class BleBackgroundScan {
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getBroadcast(ctx.getApplicationContext(), 1001, it, flags);
     }
-
-    /** 已记住的车辆 MAC（无则 null）。 */
-    public static String savedMac(Context ctx) {
-        try {
-            SharedPreferences sp = ctx.getSharedPreferences(BleScanner.PREFS, Context.MODE_PRIVATE);
-            String mac = sp.getString(BleScanner.K_SAVED_MAC, "");
-            // 不写死默认车辆地址：未记住时返回 null（首次发现仍由应用内扫描 + 车机协议校验后学习）
-            return BleScanner.isValidMac(mac) ? mac.toUpperCase(java.util.Locale.ROOT) : null;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
     /**
      * 系统级静默扫描已停用：回退为应用内直连模式，不再向系统蓝牙栈注册 PendingIntent 扫描。
      * 保留入口仅用于兼容旧调用。

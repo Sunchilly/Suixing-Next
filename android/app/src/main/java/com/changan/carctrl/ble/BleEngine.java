@@ -137,34 +137,9 @@ public final class BleEngine {
         return session != null && session.client != null && session.client.isConnected();
     }
 
-    /** 会话距今是否仍在 5 分钟内（仅诊断/展示用，控车不再依赖它）。 */
-    public boolean isSessionFresh() {
-        return session != null && System.currentTimeMillis() - session.createdAt < SESSION_TTL_MS;
-    }
-
     /** 兼容旧调用：链路已连接（GATT 已建立）；认证态请用 isSessionValid()。 */
     public boolean isConnected() {
         return isGattConnected();
-    }
-
-    /**
-     * 系统托管挂起连接已停用：回退应用内直连模式。
-     * 保留方法仅用于兼容旧调用，始终返回 false；需要连接时统一走 connect(m) 主动建链。
-     */
-    public synchronized boolean ensureSystemConnect() {
-        log("系统托管连接已停用（回退应用直连模式）");
-        return false;
-    }
-
-    /** 从当前链路读一次 RSSI 并缓存（供近车服务复用系统托管连接时判断距离）。 */
-    public int refreshRssi() {
-        int r = Integer.MIN_VALUE;
-        try {
-            if (session != null && session.client != null) r = session.client.readRssi(1200);
-            else if (client != null) r = client.readRssi(1200);
-        } catch (Throwable ignored) { SxLog.quiet("BleEngine", ignored); }
-        if (r != Integer.MIN_VALUE && r != 0) updateRssi(r);
-        return r;
     }
 
     /** 引擎状态：idle / connecting / linked（链路已连待认证）/ connected（会话有效）。 */
@@ -733,108 +708,6 @@ public final class BleEngine {
         log("控制变体探测结束：全部无应答");
     }
 
-    /**
-     * 控制平面探测：控制平面心跳/功能设置帧内容都是「密文」，
-     * 这里先用 AES 加密心跳连发 3 帧，再看车机是否开始回 0x2A23 状态帧；
-     * 若有回，再补发加密的功能设置帧。
-     */
-    public synchronized void probeControlPlane(DigitalKeyMaterial m) {
-        release();
-        if (!connect(m)) {
-            log("控制平面探测：建链失败");
-            return;
-        }
-        Session s = session;
-        if (s == null) {
-            log("控制平面探测：会话未建立");
-            return;
-        }
-        SxKey cy = SxKey.get(ctx);
-        for (int i = 0; i < 3; i++) {
-            byte[] plain = PlainCodec.heartbeat16(0, 0, 0);
-            byte[] iv = PlainCodec.controlIv(s.counter++);
-            byte[] enc = cy.cipherInMemory(true, s.krIndex, 1, plain, plain.length, iv, iv.length);
-            if (enc == null) {
-                log("心跳加密失败");
-                return;
-            }
-            byte[] f = FrameCodec.frameHeartbeat(enc);
-            byte[] resp = client.send(f, 2, 0x12);
-            log("加密心跳#" + i + (resp == null ? " 无应答" : " 有应答 " + SxLog.hex(resp)));
-            sleepQuiet(1200);
-        }
-        // 再补发加密功能设置帧
-        int okBefore = 0;
-        String sn = m.serialNumber == null ? "" : m.serialNumber.trim().toLowerCase(java.util.Locale.ROOT);
-        if (sn.length() == 32) {
-            byte[] plain48 = PlainCodec.plain48(0, sn.getBytes(StandardCharsets.US_ASCII));
-            byte[] iv = PlainCodec.controlIv(s.counter++);
-            byte[] enc = plain48 == null ? null : cy.cipherInMemory(true, s.krIndex, 1, plain48, plain48.length, iv, iv.length);
-            if (enc != null) {
-                byte[] f = FrameCodec.frameControl(enc);
-                byte[] resp = client.send(f, 3, 0x12);
-                log("加密功能设置帧" + (resp == null ? " 无应答" : " 有应答 " + SxLog.hex(resp)));
-            }
-        }
-        // 收尾：再发一帧加密心跳，确认控制平面是否已打通
-        byte[] plain = PlainCodec.heartbeat16(0, 0, 0);
-        byte[] iv = PlainCodec.controlIv(s.counter++);
-        byte[] enc = cy.cipherInMemory(true, s.krIndex, 1, plain, plain.length, iv, iv.length);
-        if (enc != null) {
-            byte[] resp = client.send(FrameCodec.frameHeartbeat(enc), 2, 0x12);
-            log("收尾加密心跳" + (resp == null ? " 无应答" : " 有应答 " + SxLog.hex(resp)));
-        }
-        release();
-    }
-
-    /**
-     * 控制平面探测（IV=全 0，不占 counter）：AES-CBC 用 16 字节 0 作 IV 加密心跳与功能设置帧。
-     * 与 probeControlPlane 的区别是 IV 不再取 controlIv(counter)，因此不影响后续控车的计数器。
-     */
-    public synchronized void probeControlZeroIv(DigitalKeyMaterial m) {
-        release();
-        if (!connect(m)) {
-            log("零IV探测：建链失败");
-            return;
-        }
-        Session s = session;
-        if (s == null) {
-            log("零IV探测：会话未建立");
-            return;
-        }
-        SxKey cy = SxKey.get(ctx);
-        byte[] zeroIv = new byte[16];
-        for (int i = 0; i < 2; i++) {
-            byte[] plain = PlainCodec.heartbeat16(0, 0, 0);
-            byte[] enc = cy.cipherInMemory(true, s.krIndex, 1, plain, plain.length, zeroIv, 16);
-            if (enc == null) {
-                log("零IV心跳加密失败");
-                return;
-            }
-            byte[] resp = client.send(FrameCodec.frameHeartbeat(enc), 2, 0x12);
-            log("零IV心跳#" + i + (resp == null ? " 无应答" : " 有应答 " + SxLog.hex(resp)));
-            sleepQuiet(1200);
-        }
-        String sn = m.serialNumber == null ? "" : m.serialNumber.trim().toLowerCase(java.util.Locale.ROOT);
-        if (sn.length() == 32) {
-            byte[] plain48 = PlainCodec.plain48(0, sn.getBytes(StandardCharsets.US_ASCII));
-            byte[] enc = plain48 == null ? null
-                    : cy.cipherInMemory(true, s.krIndex, 1, plain48, plain48.length, zeroIv, 16);
-            if (enc != null) {
-                byte[] resp = client.send(FrameCodec.frameControl(enc), 3, 0x12);
-                log("零IV功能设置帧" + (resp == null ? " 无应答" : " 有应答 " + SxLog.hex(resp)));
-                sleepQuiet(1200);
-            }
-        }
-        byte[] plain = PlainCodec.heartbeat16(0, 0, 0);
-        byte[] enc = cy.cipherInMemory(true, s.krIndex, 1, plain, plain.length, zeroIv, 16);
-        if (enc != null) {
-            byte[] resp = client.send(FrameCodec.frameHeartbeat(enc), 2, 0x12);
-            log("零IV收尾心跳" + (resp == null ? " 无应答" : " 有应答 " + SxLog.hex(resp)));
-        }
-        release();
-    }
-
     /** 最近一次 AUTH 的 random8 / sga / eTk / mac16，供控制平面密钥候选探测使用。 */
     private volatile byte[][] lastAuthValues;
 
@@ -847,108 +720,6 @@ public final class BleEngine {
         s.sga = v[1];
         s.eTk = v[2];
         s.mac16 = v[3];
-    }
-
-    /** 控制平面密钥候选探测：分别用 kcom / eTk / mac16 / 派生值当 AES key 发心跳，看车机认哪一把。 */
-    public synchronized void probeKeyCandidates(DigitalKeyMaterial m) {
-        release();
-        boolean ok = false;
-        for (int attempt = 0; attempt < 3 && !ok; attempt++) {
-            if (attempt > 0) {
-                sleepQuiet(2500);
-            }
-            ok = connect(m);
-            if (!ok) {
-                log("密钥探测：建链失败（第 " + (attempt + 1) + " 次），稍后重试");
-            }
-        }
-        if (!ok) {
-            log("密钥探测：建链失败，放弃");
-            return;
-        }
-        Session s = session;
-        if (s == null || s.random8 == null) {
-            log("密钥探测：会话参数缺失");
-            release();
-            return;
-        }
-        byte[] kcom = hex(m.kcom);
-        java.util.LinkedHashMap<String, byte[]> keys = new java.util.LinkedHashMap<>();
-        if (kcom != null && kcom.length >= 16) {
-            keys.put("kcom", Arrays.copyOf(kcom, 16));
-            keys.put("sha256(kcom)", Arrays.copyOf(sha256(kcom), 16));
-        }
-        if (s.eTk != null && s.eTk.length >= 16) {
-            keys.put("eTk尾16", Arrays.copyOfRange(s.eTk, s.eTk.length - 16, s.eTk.length));
-        }
-        if (s.mac16 != null && s.mac16.length >= 16) {
-            keys.put("mac16", Arrays.copyOf(s.mac16, 16));
-        }
-        byte[] mat = concat(s.random8, s.sga);
-        keys.put("random8+sga", Arrays.copyOf(mat, 16));
-        keys.put("sha256(mat+kcom)", Arrays.copyOf(sha256(concat(mat, kcom == null ? new byte[0] : kcom)), 16));
-        keys.put("sga+random8", Arrays.copyOf(concat(s.sga, s.random8), 16));
-        byte[] discv = hex(m.discoveryValue);
-        if (discv != null && discv.length >= 16) {
-            keys.put("disc", Arrays.copyOf(discv, 16));
-        }
-
-        byte[] plain = PlainCodec.heartbeat16(0, 0, 0);
-        byte[] zeroIv = new byte[16];
-        for (java.util.Map.Entry<String, byte[]> e : keys.entrySet()) {
-            String name = e.getKey();
-            byte[] ivs[] = {zeroIv, PlainCodec.controlIv(s.counter)};
-            String tag = "";
-            for (byte[] iv : ivs) {
-                byte[] enc = aesCbc(true, e.getValue(), iv, plain);
-                if (enc == null) {
-                    tag += "加密失败 ";
-                    continue;
-                }
-                byte[] resp = client.send(FrameCodec.frameHeartbeat(enc), 2, 0x12);
-                tag += (resp == null ? "无应答 " : "有应答 " + SxLog.hex(resp) + " ");
-                if (resp != null) {
-                    log("★★ 密钥命中：" + name + " iv=" + SxLog.hex(iv) + " 应答=" + SxLog.hex(resp));
-                }
-                sleepQuiet(900);
-            }
-            log("密钥候选 " + name + " → " + tag.trim());
-        }
-        release();
-    }
-
-    private static byte[] sha256(byte[] d) {
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(d);
-        } catch (Throwable t) {
-            return new byte[32];
-        }
-    }
-
-    private static byte[] aesCbc(boolean encrypt, byte[] key, byte[] iv, byte[] data) {
-        try {
-            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CBC/NoPadding");
-            c.init(encrypt ? javax.crypto.Cipher.ENCRYPT_MODE : javax.crypto.Cipher.DECRYPT_MODE,
-                    new javax.crypto.spec.SecretKeySpec(Arrays.copyOf(key, 16), "AES"),
-                    new javax.crypto.spec.IvParameterSpec(Arrays.copyOf(iv, 16)));
-            return c.doFinal(data);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    /** 依次探测 4 种功能设置帧写法（每次都重新建链认证，避免相互污染会话）。 */
-    public synchronized void probeSettingVariants(DigitalKeyMaterial m) {
-        for (int v = 0; v < 4; v++) {
-            release();
-            if (!connect(m)) {
-                log("探测 v" + v + "：建链失败，跳过");
-                continue;
-            }
-            boolean ok = sendSettingState(m, v);
-            log("探测结果 v" + v + " = " + (ok ? "车机已确认" : "无应答"));
-        }
-        release();
     }
 
     /** 长效连接期间的心跳：按标准节奏发 0x0E/0x01，失败只记录不打断链路。 */
@@ -1323,22 +1094,6 @@ public final class BleEngine {
             idx++;
         }
         return true;
-    }
-
-    /**
-     * 自动模式专用下发：底层安全闸——发动机运行中（点火/行驶）一律禁止自动解锁/自动上锁。
-     * guard 由调用方提供（读取实时车况），仅本次调用生效；手动点击解锁/上锁不经过此闸。
-     */
-    public boolean executeAuto(DigitalKeyMaterial m, Command cmd, java.util.function.BooleanSupplier runningGuard) {
-        if ((cmd == Command.UNLOCK || cmd == Command.LOCK) && runningGuard != null
-                && runningGuard.getAsBoolean()) {
-            log("发动机运行中：自动" + (cmd == Command.UNLOCK ? "解锁" : "上锁") + "已阻断");
-            lastResult = "engine_running";
-            lastError = "发动机运行中，不下发自动控车指令";
-            lastEventAt = System.currentTimeMillis();
-            return false;
-        }
-        return execute(m, cmd);
     }
 
     /**

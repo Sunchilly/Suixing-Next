@@ -15,11 +15,6 @@ public final class ConnectionInfoObject {
         this.socketDescriptor = i;
         this.peerCertificate = str;
     }
-
-    public String getPeerCertificate() {
-        return this.peerCertificate;
-    }
-
     public int getSocketDescriptor() {
         return this.socketDescriptor;
     }

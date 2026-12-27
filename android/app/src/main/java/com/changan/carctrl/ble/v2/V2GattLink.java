@@ -74,9 +74,6 @@ public final class V2GattLink {
         this.key = key;
         this.listener = l;
     }
-
-    public boolean isAuthenticated() { return authenticated; }
-
     public void connect(String mac) {
         closing = false;
         BluetoothManager bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);

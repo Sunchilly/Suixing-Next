@@ -48,12 +48,4 @@ public final class ByteUtil {
         System.arraycopy(b, 0, out, a.length, b.length);
         return out;
     }
-
-    /** 兼容性：保留 Locale.US 格式化语义的 toHex（与旧 String.format("%02x") 输出一致）。 */
-    public static String toHexLoose(byte[] b) {
-        if (b == null) return "";
-        StringBuilder sb = new StringBuilder(b.length * 2);
-        for (byte x : b) sb.append(String.format(Locale.US, "%02x", x));
-        return sb.toString();
-    }
 }

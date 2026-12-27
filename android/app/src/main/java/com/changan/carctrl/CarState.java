@@ -101,11 +101,6 @@ public final class CarState {
         if (es == 1 && rpm > 100) return ENGINE_ON;
         return ENGINE_UNKNOWN;
     }
-
-    public static boolean engineRunning(JSONObject car) {
-        return engineState(car) == ENGINE_ON;
-    }
-
     /** 发动机状态的中文描述（用于日志 / 界面文案）。 */
     public static String engineLabel(JSONObject car) {
         int s = engineState(car);

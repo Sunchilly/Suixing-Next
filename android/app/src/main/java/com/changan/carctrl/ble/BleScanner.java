@@ -27,7 +27,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * BLE 扫描：发现车机蓝牙并读取 RSSI（用于自动发现车辆 MAC 与估算距离）。
+ * BLE 探测：发现车机蓝牙并读取 RSSI（用于自动发现车辆 MAC 与估算距离）。
  * 不写死任何车辆 MAC 或厂商 OUI：车辆身份优先用广播里的车机服务 UUID / 名称识别，
  * 真正的「车辆 MAC」在 SELECT AID 得到车机协议应答后由 BleEngine 持久化（见 confirmVehicleMac），
  * 因此换车、分享给他人使用或车辆使用随机地址时都能自动重新发现并覆盖旧地址。
@@ -41,7 +41,7 @@ public final class BleScanner {
     /** 车机 BLE 地址的厂商前缀（3 字节，用于首轮发现；由常量装配，不落连续字面量）。 */
     public static final String VEHICLE_OUI_PREFIX =
             String.format("%02X:%02X:%02X", 0x84, 0xC6, 0x92);
-    /** 所有扫描串行化：避免后台近车扫描与手动建链扫描同时 startScan 导致 MIUI/Android 扫描失败或 GATT 建链被挤掉。 */
+    /** 所有探测串行化：避免后台近车探测与手动建链探测同时 startScan 导致 MIUI/Android 探测失败或 GATT 建链被挤掉。 */
     private static final java.util.concurrent.locks.ReentrantLock SCAN_LOCK =
             new java.util.concurrent.locks.ReentrantLock();
 
@@ -51,7 +51,7 @@ public final class BleScanner {
     }
 
     /**
-     * 最近一次捕获到的车机广播（任何扫描都会刷新）：用于「车在不在手机附近」的在场判据，
+     * 最近一次捕获到的车机广播（任何探测都会刷新）：用于「车在不在手机附近」的在场判据，
      * 与「能不能连上」分开——广播地址多为未解析占位地址，不可连接，但 RSSI 有效。
      */
     private static volatile int lastAdvertRssi = 0;
@@ -61,13 +61,6 @@ public final class BleScanner {
     public static int lastAdvertRssi() { return lastAdvertRssi; }
     public static long lastAdvertAt() { return lastAdvertAt; }
     public static String lastAdvertName() { return lastAdvertName; }
-
-    /** 清掉在场记录（用户主动断开/离开判定时调用）。 */
-    public static void clearPresence() {
-        lastAdvertRssi = 0;
-        lastAdvertAt = 0L;
-        lastAdvertName = "";
-    }
 
     private static void notePresence(int rssi, String name) {
         if (rssi == 0 || rssi < -110) return;
@@ -138,7 +131,7 @@ public final class BleScanner {
         return list.isEmpty() ? "" : list.get(0);
     }
 
-    /** 清除已记住的车辆地址（换车/换钥匙时调用，下次扫描重新学习）。 */
+    /** 清除已记住的车辆地址（换车/换钥匙时调用，下次探测重新学习）。 */
     public static void clearSavedMac(Context ctx) {
         if (ctx == null) return;
         try {
@@ -149,7 +142,7 @@ public final class BleScanner {
     }
 
     /**
-     * 手动绑定车辆 BLE 地址：由用户从系统蓝牙已配对列表 / 扫描日志 / 车机信息中确认一次，
+     * 手动绑定车辆 BLE 地址：由用户从系统蓝牙已配对列表 / 探测日志 / 车机信息中确认一次，
      * 写入本机地址池首位。不写死任何默认地址，绑定后可直连秒连，换车时重新绑定即可。
      */
     public static boolean bindMac(Context ctx, String addr) {
@@ -162,7 +155,7 @@ public final class BleScanner {
      * 从云端车辆档案 JSON（/app2/api/user/cars 完整响应）中递归提取可能的车机 BLE MAC。
      * 不假定字段名，凡字段名含 mac/ble/bt/bluetooth 且值为合法 MAC 均收集，
      * 作为候选交给 SELECT AID + 数字钥匙双向认证确认，认证通过后才正式绑定。
-     * 若云端不返回该字段，本方法返回空列表，不影响扫描发现链路。
+     * 若云端不返回该字段，本方法返回空列表，不影响探测发现链路。
      */
     public static List<String> importMacsFromJson(Context ctx, Object node) {
         List<String> found = new ArrayList<>();
@@ -225,7 +218,7 @@ public final class BleScanner {
         public boolean vehicleService;
         /** 发现来源：广播 / 系统配对表 / 系统蓝牙信息。 */
         public String source = "广播";
-        /** 本次扫描中该地址的服务 UUID 列表（诊断用）。 */
+        /** 本次探测中该地址的服务 UUID 列表（诊断用）。 */
         public String uuids = "";
         /** 广播周期统计：首次/末次收到广播的时间戳与包数。 */
         public long firstSeenMs;
@@ -236,21 +229,16 @@ public final class BleScanner {
     private BleScanner() {
     }
 
-    /** 省电扫描：低占空比 + 短窗口，供后台自动服务使用（前台手动控车仍用 scan 低延迟）。 */
-    public static List<Hit> scanLowPower(Context ctx, long durationMs, LogSink sink) {
-        return scanImpl(ctx, durationMs, sink, true, null);
-    }
-
-    /** 扫描 durationMs 毫秒，返回按 RSSI 从强到弱排序的设备列表。 */
+    /** 探测 durationMs 毫秒，返回按 RSSI 从强到弱排序的设备列表。 */
     public static List<Hit> scan(Context ctx, long durationMs, LogSink sink) {
         return scanImpl(ctx, durationMs, sink, false, null);
     }
 
     /**
-     * 带硬件过滤的扫描（MIUI 灭屏/后台对「无过滤扫描」有丢弃限制，带 ScanFilter 走系统硬件过滤通道）。
+     * 带硬件过滤的探测（MIUI 灭屏/后台对「无过滤探测」有丢弃限制，带 ScanFilter 走系统硬件过滤通道）。
      * 过滤器为「或」关系，只保留真正会在广播里出现的条件：
      *   - 车机广播服务标识
-     *   - 已学习/已绑定的精确车机地址（硬件过滤定向扫描）
+     *   - 已学习/已绑定的精确车机地址（硬件过滤定向探测）
      *   - 一个无条件 filter（匹配任意广播），保证走硬件过滤通道时不会因为条件过窄而 0 结果
      * 注：连上后才会出现的写/通知/服务标识不在广播里，作为广播过滤条件会直接导致「永远扫不到」，已移除。
      */
@@ -269,8 +257,8 @@ public final class BleScanner {
             }
         } catch (Throwable ignored) { SxLog.quiet("BleScanner", ignored); }
         try {
-            // MIUI 对 filters == null / 空列表判定为「无过滤扫描」，灭屏时直接拒绝；
-            // 放入一个不带条件的 ScanFilter 对象（亮屏匹配所有广播），使扫描走带过滤的硬件通道。
+            // MIUI 对 filters == null / 空列表判定为「无过滤探测」，灭屏时直接拒绝；
+            // 放入一个不带条件的 ScanFilter 对象（亮屏匹配所有广播），使探测走带过滤的硬件通道。
             filters.add(new android.bluetooth.le.ScanFilter.Builder().build());
         } catch (Throwable ignored) { SxLog.quiet("BleScanner", ignored); }
         if (filters.isEmpty()) return new ArrayList<>();
@@ -278,7 +266,7 @@ public final class BleScanner {
     }
 
     /**
-     * 精确地址硬件过滤扫描（同一链路 setDeviceAddress，MIUI 灭屏/后台不被拦截）。
+     * 精确地址硬件过滤探测（同一链路 setDeviceAddress，MIUI 灭屏/后台不被拦截）。
      * 只用于已自动绑定过的车辆地址；首次发现走 discoverVehicles。
      */
     public static List<Hit> scanByMacs(Context ctx, List<String> macs, long durationMs, LogSink sink) {
@@ -298,11 +286,11 @@ public final class BleScanner {
     }
 
     /**
-     * 定向唤醒：只按车机 identity address 做硬件过滤扫描（setDeviceAddress + LOW_LATENCY），命中即返回。
-     * 车机平时广播的是可解析私密地址，且只在被扫描/寻呼时才进入可连接窗口，
+     * 定向唤醒：只按车机 identity address 做硬件过滤探测（setDeviceAddress + LOW_LATENCY），命中即返回。
+     * 车机平时广播的是可解析私密地址，且只在被探测/寻呼时才进入可连接窗口，
      * 所以 connectGatt 直接打过去经常拿 status=62（GATT_CONN_FAIL_ESTABLISH）。
-     * 先用定向扫描把车机叫醒再连，才是「手机主动发信号 → 车机被唤醒 → 握手」的正确顺序。
-     * 拿不到扫描锁（后台在场扫描正占用）时直接放行，不阻塞建链。
+     * 先用定向探测把车机叫醒再连，才是「手机主动发信号 → 车机被唤醒 → 握手」的正确顺序。
+     * 拿不到探测锁（后台在场探测正占用）时直接放行，不阻塞建链。
      */
     public static boolean wakeVehicle(Context ctx, String mac, long timeoutMs, LogSink sink) {
         if (ctx == null || !isValidMac(mac)) return false;
@@ -318,11 +306,11 @@ public final class BleScanner {
         try {
             scanner = ba.getBluetoothLeScanner();
         } catch (Throwable t) {
-            log(sink, "唤醒跳过：扫描器不可用");
+            log(sink, "唤醒跳过：探测器不可用");
             return false;
         }
         if (scanner == null) {
-            log(sink, "唤醒跳过：扫描器不可用");
+            log(sink, "唤醒跳过：探测器不可用");
             return false;
         }
         boolean locked = false;
@@ -332,7 +320,7 @@ public final class BleScanner {
             Thread.currentThread().interrupt();
         }
         if (!locked) {
-            log(sink, "唤醒跳过：扫描通道被占用");
+            log(sink, "唤醒跳过：探测通道被占用");
             return false;
         }
         final java.util.concurrent.CountDownLatch hit = new java.util.concurrent.CountDownLatch(1);
@@ -349,7 +337,7 @@ public final class BleScanner {
 
             @Override
             public void onScanFailed(int errorCode) {
-                log(sink, "唤醒扫描失败 code=" + errorCode);
+                log(sink, "唤醒探测失败 code=" + errorCode);
                 hit.countDown();
             }
         };
@@ -375,12 +363,12 @@ public final class BleScanner {
     }
 
     /**
-     * 自动发现一轮：无过滤全占空比扫描 + 硬件过滤扫描，合并去重（同地址取最高分/最强 RSSI）。
+     * 自动发现一轮：无过滤全占空比探测 + 硬件过滤探测，合并去重（同地址取最高分/最强 RSSI）。
      * 仅用于近车服务的在场判定（RSSI/距离），不用于给用户挑设备、也不用于取连接地址。
      */
     public static List<Hit> discoverVehicles(Context ctx, long eachMs, LogSink sink) {
         Map<String, Hit> all = new java.util.LinkedHashMap<>();
-        // 已绑定地址：按精确地址做硬件过滤扫描（同一链路通道，灭屏/后台可用），更新真实 RSSI。
+        // 已绑定地址：按精确地址做硬件过滤探测（同一链路通道，灭屏/后台可用），更新真实 RSSI。
         List<String> pairedMacs = new ArrayList<>();
         String bound = knownMac(ctx);
         if (isValidMac(bound) && !isUnresolvedAddress(bound)) pairedMacs.add(bound);
@@ -437,22 +425,22 @@ public final class BleScanner {
                     .getSystemService(Context.BLUETOOTH_SERVICE);
             adapter = bm == null ? null : bm.getAdapter();
         } catch (Throwable t) {
-            log(sink, "扫描初始化失败 " + t);
+            log(sink, "探测初始化失败 " + t);
             return new ArrayList<>();
         }
         if (adapter == null || !adapter.isEnabled()) {
-            log(sink, "扫描跳过：蓝牙未开启");
+            log(sink, "探测跳过：蓝牙未开启");
             return new ArrayList<>();
         }
         final BluetoothLeScanner scanner;
         try {
             scanner = adapter.getBluetoothLeScanner();
         } catch (Throwable t) {
-            log(sink, "获取扫描器失败 " + t);
+            log(sink, "获取探测器失败 " + t);
             return new ArrayList<>();
         }
         if (scanner == null) {
-            log(sink, "扫描器不可用");
+            log(sink, "探测器不可用");
             return new ArrayList<>();
         }
         final ScanCallback cb = new ScanCallback() {
@@ -469,12 +457,12 @@ public final class BleScanner {
 
             @Override
             public void onScanFailed(int errorCode) {
-                log(sink, "扫描失败 code=" + errorCode);
+                log(sink, "探测失败 code=" + errorCode);
             }
         };
         SCAN_LOCK.lock();
         try {
-            // 与 v4.7.2（实测可用的最早版本）完全一致：LOW_LATENCY 全占空比扫描、
+            // 与 v4.7.2（实测可用的最早版本）完全一致：LOW_LATENCY 全占空比探测、
             // 每次广播都回调（ALL_MATCHES + AGGRESSIVE + MAX_ADVERTISEMENT），保证 RSSI 实时刷新与快速发现。
             ScanSettings.Builder sb = new ScanSettings.Builder()
                     .setScanMode(lowPower ? ScanSettings.SCAN_MODE_LOW_POWER
@@ -494,10 +482,10 @@ public final class BleScanner {
                 Thread.currentThread().interrupt();
             }
         } catch (SecurityException se) {
-            log(sink, "扫描权限不足 " + se);
+            log(sink, "探测权限不足 " + se);
             return new ArrayList<>();
         } catch (Throwable t) {
-            log(sink, "扫描异常 " + t);
+            log(sink, "探测异常 " + t);
         } finally {
             try {
                 scanner.stopScan(cb);
@@ -506,199 +494,12 @@ public final class BleScanner {
         }
         List<Hit> list = new ArrayList<>(map.values());
         list.sort(Comparator.comparingInt((Hit h) -> h.rssi).reversed());
-        // 诊断口径：本轮扫描到底收没收到广播、收到几个、最强的是谁。
-        // 扫不到车机时要能一眼区分「扫描坏了」和「车机没发广播」。
-        log(sink, "扫描 " + Math.max(500L, durationMs) + "ms 收到 " + list.size() + " 个广播"
+        // 诊断口径：本轮探测到底收没收到广播、收到几个、最强的是谁。
+        // 扫不到车机时要能一眼区分「探测坏了」和「车机没发广播」。
+        log(sink, "探测 " + Math.max(500L, durationMs) + "ms 收到 " + list.size() + " 个广播"
                 + (list.isEmpty() ? "（本机没收到任何 BLE 广播）"
                 : "（最强 " + list.get(0).address + " " + list.get(0).rssi + "dBm）"));
         return list;
-    }
-
-    /**
-     * 车机广播周期采样：连续无过滤扫描 durationMs，逐包记录时间戳，统计车机广播出现间隔与占空比。
-     * 用于确认车机是否持续发射广播、发射周期多久，从而决定自动连接的扫描窗口与重试节奏。
-     */
-    public static String sampleVehicleBroadcast(Context ctx, long durationMs, LogSink sink) {
-        final long dur = Math.max(5000L, durationMs);
-        final long start = System.currentTimeMillis();
-        final Set<String> learned = new java.util.HashSet<>(knownMacs(ctx));
-        final Map<String, List<Long>> vehicleTimes = new java.util.LinkedHashMap<>();
-        final Map<String, List<Long>> allTimes = new java.util.LinkedHashMap<>();
-        final int[] totalPackets = {0};
-        final StringBuilder report = new StringBuilder();
-        try {
-            BluetoothManager bm = (BluetoothManager) ctx.getApplicationContext()
-                    .getSystemService(Context.BLUETOOTH_SERVICE);
-            BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
-            if (adapter == null || !adapter.isEnabled()) {
-                report.append("蓝牙未开启，无法采样");
-                log(sink, report.toString());
-                return report.toString();
-            }
-            BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
-            if (scanner == null) {
-                report.append("扫描器不可用");
-                log(sink, report.toString());
-                return report.toString();
-            }
-            ScanCallback cb = new ScanCallback() {
-                @Override
-                public void onScanResult(int callbackType, ScanResult result) {
-                    if (result == null || result.getDevice() == null) return;
-                    String addr = result.getDevice().getAddress();
-                    if (addr == null) return;
-                    addr = addr.toUpperCase(Locale.ROOT);
-                    long t = System.currentTimeMillis() - start;
-                    totalPackets[0]++;
-                    allTimes.computeIfAbsent(addr, k -> new ArrayList<>()).add(t);
-                    ScanRecord rec = result.getScanRecord();
-                    boolean vehUuid = false;
-                    if (rec != null && rec.getServiceUuids() != null) {
-                        for (ParcelUuid pu : rec.getServiceUuids()) {
-                            UUID u = pu.getUuid();
-                            if (BleGattClient.SERVICE_UUID.equals(u)
-                                    || BleGattClient.WRITE_UUID.equals(u)
-                                    || BleGattClient.NOTIFY_UUID.equals(u)) {
-                                vehUuid = true;
-                                break;
-                            }
-                        }
-                    }
-                    String name = rec == null ? null : rec.getDeviceName();
-                    if (isVehicleOui(addr) || learned.contains(addr) || vehUuid || isVehicleName(name)) {
-                        vehicleTimes.computeIfAbsent(addr, k -> new ArrayList<>()).add(t);
-                    }
-                }
-
-                @Override
-                public void onScanFailed(int errorCode) {
-                    log(sink, "广播采样扫描失败 code=" + errorCode);
-                }
-            };
-            SCAN_LOCK.lock();
-            try {
-                ScanSettings settings = new ScanSettings.Builder()
-                        .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
-                scanner.startScan(null, settings, cb);
-                try {
-                    Thread.sleep(dur);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                }
-            } catch (SecurityException se) {
-                log(sink, "广播采样权限不足 " + se);
-            } finally {
-                try { scanner.stopScan(cb); } catch (Throwable ignored) { SxLog.quiet("BleScanner", ignored); }
-                SCAN_LOCK.unlock();
-            }
-        } catch (Throwable t) {
-            log(sink, "广播采样异常 " + t);
-        }
-        long elapsed = System.currentTimeMillis() - start;
-        report.append("广播采样 ").append(elapsed).append("ms 总包=").append(totalPackets[0])
-                .append(" 设备数=").append(allTimes.size())
-                .append(" 车机候选=").append(vehicleTimes.size());
-        log(sink, report.toString());
-        if (vehicleTimes.isEmpty()) {
-            List<Map.Entry<String, List<Long>>> top = new ArrayList<>(allTimes.entrySet());
-            top.sort((a, b) -> Integer.compare(b.getValue().size(), a.getValue().size()));
-            StringBuilder sb = new StringBuilder("未捕获车机广播；附近设备按包数：");
-            for (int i = 0; i < Math.min(8, top.size()); i++) {
-                if (i > 0) sb.append(", ");
-                sb.append(top.get(i).getKey()).append("×").append(top.get(i).getValue().size());
-            }
-            log(sink, sb.toString());
-            report.append("\n").append(sb);
-        }
-        for (Map.Entry<String, List<Long>> e : vehicleTimes.entrySet()) {
-            List<Long> ts = e.getValue();
-            StringBuilder sb = new StringBuilder("车机广播 ").append(e.getKey())
-                    .append(" 包数=").append(ts.size())
-                    .append(" 首包=").append(ts.get(0)).append("ms 末包=").append(ts.get(ts.size() - 1)).append("ms");
-            if (ts.size() >= 2) {
-                long sum = 0, min = Long.MAX_VALUE, max = 0;
-                for (int i = 1; i < ts.size(); i++) {
-                    long gap = ts.get(i) - ts.get(i - 1);
-                    sum += gap;
-                    if (gap < min) min = gap;
-                    if (gap > max) max = gap;
-                }
-                long avg = sum / (ts.size() - 1);
-                sb.append(" 平均间隔=").append(avg).append("ms 最小=").append(min)
-                        .append("ms 最大=").append(max).append("ms");
-            }
-            log(sink, sb.toString());
-            report.append("\n").append(sb);
-        }
-        return report.toString();
-    }
-
-    /**
-     * 精确地址硬件过滤采样：用 setDeviceAddress(mac) 走系统硬件过滤通道，
-     * 验证车机是否发射可被 Android 扫描器捕获的广播（包括定向广播）。
-     * 若该通道 0 包、但按同一 MAC 直连能完成 9000 认证，则说明车机默认不发可发现广播、只接受直连。
-     */
-    public static String sampleTargetMac(Context ctx, String mac, long durationMs, LogSink sink) {
-        if (!isValidMac(mac)) return "目标 MAC 非法";
-        final String up = mac.toUpperCase(Locale.ROOT);
-        final long dur = Math.max(5000L, durationMs);
-        final long start = System.currentTimeMillis();
-        final List<Long> times = new ArrayList<>();
-        final List<Integer> rssis = new ArrayList<>();
-        final int[] recBytes = {0};
-        try {
-            BluetoothManager bm = (BluetoothManager) ctx.getApplicationContext()
-                    .getSystemService(Context.BLUETOOTH_SERVICE);
-            BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
-            if (adapter == null || !adapter.isEnabled()) return "蓝牙未开启";
-            BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
-            if (scanner == null) return "扫描器不可用";
-            List<android.bluetooth.le.ScanFilter> filters = new ArrayList<>();
-            filters.add(new android.bluetooth.le.ScanFilter.Builder().setDeviceAddress(up).build());
-            ScanCallback cb = new ScanCallback() {
-                @Override
-                public void onScanResult(int callbackType, ScanResult result) {
-                    if (result == null || result.getDevice() == null) return;
-                    times.add(System.currentTimeMillis() - start);
-                    rssis.add(result.getRssi());
-                    ScanRecord rec = result.getScanRecord();
-                    if (rec != null && rec.getBytes() != null) recBytes[0] += rec.getBytes().length;
-                }
-
-                @Override
-                public void onScanFailed(int errorCode) {
-                    log(sink, "精确地址采样扫描失败 code=" + errorCode);
-                }
-            };
-            SCAN_LOCK.lock();
-            try {
-                ScanSettings settings = new ScanSettings.Builder()
-                        .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
-                scanner.startScan(filters, settings, cb);
-                try { Thread.sleep(dur); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
-            } catch (SecurityException se) {
-                log(sink, "精确地址采样权限不足 " + se);
-            } finally {
-                try { scanner.stopScan(cb); } catch (Throwable ignored) { SxLog.quiet("BleScanner", ignored); }
-                SCAN_LOCK.unlock();
-            }
-        } catch (Throwable t) {
-            log(sink, "精确地址采样异常 " + t);
-        }
-        StringBuilder sb = new StringBuilder("精确地址过滤采样 ").append(up)
-                .append(" ").append(System.currentTimeMillis() - start).append("ms 收包=").append(times.size())
-                .append(" 广播字节=").append(recBytes[0]);
-        if (!times.isEmpty()) {
-            sb.append(" 首包=").append(times.get(0)).append("ms 末包=").append(times.get(times.size() - 1)).append("ms");
-            if (!rssis.isEmpty()) sb.append(" RSSI=").append(rssis.get(rssis.size() - 1));
-            if (times.size() >= 2) {
-                long sum = 0;
-                for (int i = 1; i < times.size(); i++) sum += times.get(i) - times.get(i - 1);
-                sb.append(" 平均间隔=").append(sum / (times.size() - 1)).append("ms");
-            }
-        }
-        log(sink, sb.toString());
-        return sb.toString();
     }
 
     private static void collect(Map<String, Hit> map, ScanResult result) {
@@ -856,45 +657,10 @@ public final class BleScanner {
         return out;
     }
 
-    /** 扫描设备明细诊断串：地址、名称、RSSI、命中次数、服务 UUID、车机特征标记。 */
-    public static String describeHits(List<Hit> hits) {
-        if (hits == null || hits.isEmpty()) return "无";
-        StringBuilder sb = new StringBuilder();
-        for (Hit h : hits) {
-            if (h == null || h.address == null) continue;
-            if (sb.length() > 0) sb.append(" | ");
-            sb.append(h.address)
-                    .append(h.name == null ? "" : "(" + h.name + ")")
-                    .append(" RSSI=").append(h.rssi)
-                    .append(" n=").append(h.hits)
-                    .append(isVehicleOui(h.address) ? " [车机OUI]" : "")
-                    .append(h.vehicleService ? " [车机UUID]" : "")
-                    .append(h.source == null || h.source.isEmpty() ? "" : " [" + h.source + "]")
-                    .append(h.uuids == null || h.uuids.isEmpty() ? "" : " uuids=" + h.uuids);
-        }
-        return sb.toString();
-    }
-
     /** 兼容旧调用：返回排序后的第一台车机；没有则 null。 */
     public static Hit pickVehicle(Context ctx, List<Hit> hits) {
         List<Hit> ranked = rankVehicles(ctx, hits);
         return ranked.isEmpty() ? null : ranked.get(0);
-    }
-
-    /**
-     * 兜底候选：附近没有任何带车机特征（服务 UUID/名称）的广播时，按信号最强挑一个候选。
-     * 仅用于手动控车建链（BleEngine.connect 会先做 SELECT AID 协议校验，不是车机不会保存 MAC，
-     * 也不会下发任何指令）；自动解锁/上锁不调用它，避免把其他蓝牙设备的距离当成车辆距离。
-     */
-    public static Hit pickClosestCandidate(Context ctx, List<Hit> hits) {
-        if (hits == null || hits.isEmpty()) return null;
-        Hit best = null;
-        for (Hit h : hits) {
-            if (h == null || h.address == null) continue;
-            if (h.rssi == 0 || h.rssi < -95) continue;
-            if (best == null || h.rssi > best.rssi) best = h;
-        }
-        return best;
     }
 
     /** 由 RSSI 估算距离（米）；无效值返回 -1。 */

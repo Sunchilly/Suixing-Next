@@ -45,12 +45,6 @@ public final class SecureStorageImpl {
         android.util.Log.i("SecureStorage", "read key=" + key + " hit=" + (v != null));
         return v;
     }
-
-    public static String[] storedKeys() {
-        return sCtx == null ? new String[0]
-                : sCtx.getSharedPreferences(PREF, 0).getAll().keySet().toArray(new String[0]);
-    }
-
     public static void clearAll() {
         if (sCtx != null) {
             sCtx.getSharedPreferences(PREF, 0).edit().clear().apply();

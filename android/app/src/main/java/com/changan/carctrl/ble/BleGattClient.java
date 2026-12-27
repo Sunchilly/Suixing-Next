@@ -143,21 +143,6 @@ public final class BleGattClient {
     public boolean connect() {
         return connect(DEFAULT_CONNECT_TIMEOUT_MS);
     }
-
-    /** 系统托管模式已停用（回退应用直连），始终返回 false。 */
-    public boolean isAutoPending() {
-        return false;
-    }
-
-    /**
-     * 系统托管连接已停用：回退为应用内直连模式（connect() 使用 autoConnect=false）。
-     * 保留方法仅用于兼容旧调用，始终返回 false，不再向系统蓝牙栈移交 GATT。
-     */
-    public synchronized boolean connectAuto() {
-        log("系统托管连接已停用（回退应用直连模式）");
-        return false;
-    }
-
     /**
      * 连接车辆并等待服务发现 + MTU 协商完成。
      * timeoutMs 为本次建链总预算，超时立即关闭连接并返回 false（供上层超时阻断）。

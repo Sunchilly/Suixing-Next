@@ -321,21 +321,6 @@ public final class FrameCodec {
         }
         return new String(out);
     }
-
-    /** 追加 CRC16（LE）到 buf 前 len 字节（返回新数组）。 */
-    public static byte[] appendCrc(byte[] buf, int off, int len) {
-        if (buf == null || len <= 0 || off < 0 || off + len > buf.length) {
-            return null;
-        }
-        int crc = Crc16.crc16(buf, off, len);
-        if (crc < 0) {
-            return null;
-        }
-        byte[] out = Arrays.copyOf(buf, off + len + 2);
-        Crc16.putLe16(out, off + len, crc);
-        return out;
-    }
-
     private static void putBe32(byte[] buf, int off, int v) {
         buf[off] = (byte) ((v >>> 24) & 0xff);
         buf[off + 1] = (byte) ((v >>> 16) & 0xff);

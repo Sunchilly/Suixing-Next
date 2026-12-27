@@ -53,9 +53,6 @@ class ControlViewModel : ViewModel() {
             )
         }
     }
-
-    fun setBusy(cmd: String) = _state.update { it.copy(busy = cmd) }
-
     /** 钥匙下发成功后只需把状态点亮，不用再跑一遍完整探测。 */
     fun markProvisioned() = _state.update { it.copy(bleOn = true) }
 

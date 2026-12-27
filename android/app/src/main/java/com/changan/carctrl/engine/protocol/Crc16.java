@@ -32,14 +32,4 @@ public final class Crc16 {
     public static int crc16(byte[] bArr) {
         return crc16(bArr, 0, bArr == null ? 0 : bArr.length);
     }
-
-    public static void putLe16(byte[] bArr, int i, int i2) {
-        bArr[i] = (byte) (i2 & 255);
-        bArr[i + 1] = (byte) ((i2 >>> 8) & 255);
-    }
-
-    public static void putBe16(byte[] bArr, int i, int i2) {
-        bArr[i] = (byte) ((i2 >>> 8) & 255);
-        bArr[i + 1] = (byte) (i2 & 255);
-    }
 }

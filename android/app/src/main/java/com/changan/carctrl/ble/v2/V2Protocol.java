@@ -61,23 +61,6 @@ public final class V2Protocol {
         byte[] enc = V2Crypto.aesEncrypt(sessionKey, sessionKeyIv, V2Crypto.iso7816Pad(digest));
         return V2Crypto.concat(V2Crypto.tlv("77", enc), V2Crypto.hexToBytes(STATUS_SUCCESS));
     }
-
-    /** RKE 控车明文体：61 | 01 04 BE32(counter) | 02 04 BE32(command)。 */
-    public static byte[] buildRkeBody(int counter, int command) {
-        return V2Crypto.tlv("61", V2Crypto.concat(
-                V2Crypto.tlv("01", V2Crypto.intToHexByteArray(counter, 4)),
-                V2Crypto.tlv("02", V2Crypto.intToHexByteArray(command, 4))));
-    }
-
-    /** 将 RKE 指令封装为 V2 蓝牙帧（direction=16, encrypt=8, subpackage=0, fsn=0）。 */
-    public static byte[] buildRkeFrame(int counter, int command,
-                                       byte[] sessionKey, byte[] sessionKeyIv) {
-        byte[] plain = buildRkeBody(counter, command);
-        byte[] encrypted = V2Crypto.aesEncrypt(sessionKey, sessionKeyIv, V2Crypto.iso7816Pad(plain));
-        return V2Crypto.createFrame(V2Crypto.DIRECTION_REQUEST, V2Crypto.ENCRYPT_YSE,
-                V2Crypto.RESPONSE_SYNC, V2Crypto.SUBPACKAGE_ALL, 0, encrypted);
-    }
-
     /** 云端签名信封：addSign 的签名内容为按 TreeMap 键序拼接的全部值（不含 nonce 之前的 sign）的 SHA-256。 */
     public static String signDigestHex(TreeMap<String, Object> params) {
         StringBuilder sb = new StringBuilder();
