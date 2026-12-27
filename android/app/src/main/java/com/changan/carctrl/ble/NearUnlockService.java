@@ -577,7 +577,7 @@ public final class NearUnlockService extends Service {
             }
             if (rssi >= LINK_WEAK_RSSI) noteSeen(now); // 信号够强才算确认在场，弱到不可用即停止刷新
             handleLinkedRssi(engine, rssi, nearEnabled);
-            // 保持链路期间按标准节奏发 0x0E/0x01 心跳，避免车机 MCU 侧把会话判空闲
+            // 保持链路期间按标准节奏发心跳帧，避免车机 MCU 侧把会话判空闲
             engine.heartbeatIfDue();
             saveLinkState("linked", rssi, null);
             return pollIntervalFor(rssi);
@@ -615,7 +615,7 @@ public final class NearUnlockService extends Service {
         }
         String err = engine.lastError() == null ? "" : engine.lastError();
         onLinkLost(System.currentTimeMillis(), err);
-        // 认证被拒（0x6A88 无证书 / 0x6985 / 6A80 等）属于钥匙在车机侧失效，
+        // 认证被拒（无证书 / 状态不符 / 条件不满足等标准拒绝）属于钥匙在车机侧失效，
         // 与链路无关：连续 3 次就重新下发钥匙，并把重试放慢到 60 秒，避免车机反复弹提示。
         if (err.contains("认证被拒") || err.contains("6A88") || err.contains("证书") || err.contains("无应答 code=0x")) {
             authFailStreak++;

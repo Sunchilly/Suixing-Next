@@ -25,7 +25,7 @@ public final class BleEngine {
     private static final long SESSION_TTL_MS = BleTimeouts.SESSION_TTL_MS;
     /**
      * SELECT AID 之后到下发 AUTH 之间的就绪等待（毫秒）。
-     * 车机选卡后需要一小段准备时间：紧接着发 AUTH 会被直接判 0x6982（安全状态不满足），
+     * 车机选卡后需要一小段准备时间：紧接着发 AUTH 会被直接判「安全状态不满足」，
      * 静默等约 2.5 秒再发可稳定通过（真机连测 2/2）。
      */
     private static final long AUTH_SETTLE_MS = 2500L;
@@ -45,7 +45,7 @@ public final class BleEngine {
     private static final long RETRY_DELAY_MS = BleTimeouts.RETRY_DELAY_MS;
     /** 引擎日志缓冲上限（字符），防止后台长效连接长期运行时无限增长。 */
     private static final int LOG_MAX_CHARS = 64 * 1024;
-    /** 心跳间隔（秒）：认证后按此节奏发 0x0E/0x01 心跳，避免 MCU 侧会话被判空闲。 */
+    /** 心跳间隔（秒）：认证后按此节奏发心跳帧，避免 MCU 侧会话被判空闲。 */
     private static final long HEARTBEAT_INTERVAL_MS = 12_000L;
     /** 调试开关：认证后穷举控制平面帧形态（定位 IV / MAC 规则），已定案：mode=2 + 全0 IV，置回 false。 */
     private static final boolean PROBE_CONTROL = false;
@@ -492,13 +492,12 @@ public final class BleEngine {
 
     /**
      * 「功能设置」帧：把当前钥匙的 SN 交给车机，是控制平面的常驻维护帧之一。
-     * 明文 48 字节 = 02 2E 03 08 | 01 50 50 01 01 00 32 F0 04 20 | ASCII(SN,32) | 00 00，
-     * 外层走 frameControl(tag 0x2A23, 内层 01 35 80 12 80 00 30 | 48B | 23)。
-     * 认证成功后必须发一次，且加密口径与控制平面对齐：mode=2 + 16 字节全零 IV、
-     * 不追加校验尾、密文与明文等长 48 字节；用控车族的 mode=1 + 8 字节校验尾会让车机解不开整帧。
+     * 明文按固定布局拼装（版本头 + 模式段 + 32 位 ASCII(SN) + 尾部填充），整帧加密后与明文等长；
+     * 外层由控制面包装后下发。
+     * 认证成功后必须发一次，且加密口径与控制平面对齐：同一套模式与 IV 规则、
+     * 不追加校验尾；沿用控车族的加密模式会让车机解不开整帧。
      *
-     * 变体探测（仅调试用）：v0 明文 / v1 密文(iv=counter 不递增) /
-     * v2 密文(counter 递增) / v3 密文+8 字节 MAC。返回是否收到 9000 级应答。
+     * 变体探测（仅调试用）：明文 / 密文(iv 不递增) / 密文(iv 递增) / 密文+校验尾。返回是否收到成功级应答。
      */
     public synchronized boolean sendSettingState(DigitalKeyMaterial m, int variant) {
         if (client == null || !client.isConnected() || m == null) {
@@ -576,7 +575,7 @@ public final class BleEngine {
             probeControlVariants(m);
             return;
         }
-        // 功能设置帧：mode=2 + 16 字节全零 IV 的 48 字节密文，与车端 0x27/0x28 帧同构，车机回 0x2A23/0x22。
+        // 功能设置帧：按控制面同一套模式与 IV 规则加密，长度与车端同类帧一致。
         // 明文形态与 mode=1（8 字节校验尾）都实测无应答，本实现不再回落明文，省掉一次白等超时。
         ensureSettingState(m);
         // 认证一过就立刻补一帧带 PEPS 位的心跳，别等 12 秒周期，免得人已坐进车里车机还没收到在场声明
@@ -723,7 +722,7 @@ public final class BleEngine {
         s.mac16 = v[3];
     }
 
-    /** 长效连接期间的心跳：按标准节奏发 0x0E/0x01，失败只记录不打断链路。 */
+    /** 长效连接期间的心跳：按标准节奏发心跳帧，失败只记录不打断链路。 */
     public synchronized boolean heartbeatIfDue() {
         if (client == null || !client.isConnected()) {
             return false;
@@ -739,7 +738,7 @@ public final class BleEngine {
         int welcomeUnlock = 1;
         int welcomeLock = 1;
         byte[] plain = FrameCodec.heartbeat16(noKeyEnter, welcomeUnlock, welcomeLock);
-        // 心跳的 16 字节必须是密文（车端每次都有 0x2A23/0x22 回执），明文一律被丢。
+        // 心跳必须是密文（车端每次都有回执），明文一律被丢。
         // 口径与控制平面一致：mode=2 + 16 字节全零 IV、CBC 无填充，16 -> 16 字节，帧长与车端一致。
         byte[] payload;
         Session s = session;

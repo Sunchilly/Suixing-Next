@@ -46,7 +46,7 @@ public final class PlainCodec {
         return out;
     }
 
-    /** plain48(int index, byte[32] data): 48 字节；index 0..6，data 长度必须 32。 */
+    /** plain48(int index, byte[32] data): 定长明文帧；index 0..6 为操作族序号，data 长度必须 32。 */
     public static byte[] plain48(int index, byte[] data) {
         if (data == null || data.length != 32 || index < 0 || index > 6) {
             return null;
@@ -70,7 +70,7 @@ public final class PlainCodec {
         return out;
     }
 
-    /** plain48Raw(byte[32] data, byte[8] mac): 48 字节 = 02 2e 03 08 | mac | 04 20 | data | 00 00。 */
+    /** plain48Raw(byte[32] data, byte[8] mac): 定长明文帧；第 4..11 字节位置用于携带 8 字节 mac 段，其余同 plain48。 */
     public static byte[] plain48Raw(byte[] data, byte[] mac) {
         if (data == null || mac == null || data.length != 32 || mac.length != 8) {
             return null;
@@ -87,8 +87,8 @@ public final class PlainCodec {
     }
 
     /**
-     * heartbeat16(int a, int b, int c): 16 字节 =
-     * 01 0e | BE64(当前毫秒时间戳) | 01 01 | a | b | c | 00。
+     * heartbeat16(int a, int b, int c): 心跳帧 =
+     * 帧头 | 8 字节大端毫秒时间戳 | 两个固定字节 | a | b | c | 尾部填充。
      */
     public static byte[] heartbeat16(int a, int b, int c) {
         return heartbeat16(a, b, c, System.currentTimeMillis());

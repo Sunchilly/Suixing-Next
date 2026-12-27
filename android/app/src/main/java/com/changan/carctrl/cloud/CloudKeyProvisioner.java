@@ -607,7 +607,7 @@ public final class CloudKeyProvisioner {
         String rspMsg = reqResp.optString("msg", "");
         say("   [reqVkey] code=" + code + " validType=" + validType + " msg=" + rspMsg);
         harvestVehicleMac(reqResp, "钥匙申请");
-        // 103 = OWNER_SHARE_ALL_AUTH、0x67 = 签发中，均为受理成功；
+        // 全权限受理码与「签发中」码都算受理成功；
         // validType=SMS 只是钥匙的认证方式标记，下载钥匙并不需要短信验证码。
         if (code != 0 && code != 0x67 && code != 103) {
             if (rspMsg.isEmpty()) rspMsg = String.valueOf(code);
@@ -646,7 +646,7 @@ public final class CloudKeyProvisioner {
                         r.optString("discval", ""), r.optString("cert", ""));
                 break;
             }
-            // 11111(0x2b67) / 103(0x67)：云端仍在签发/排队，继续等待，不能当成失败
+            // 排队码与签发中码：云端仍在签发/排队，继续等待，不能当成失败
             if (c == 0x2b67 || c == 0x67) {
                 stillPending = true;
                 say("   签发中（" + i + "/30）");

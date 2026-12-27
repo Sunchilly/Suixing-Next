@@ -56,12 +56,12 @@ public final class FrameCodec {
         return out;
     }
 
-    /** frameSelectAid(): 固定 13 字节 Select AID 负载，tag=0x00A4。 */
+    /** frameSelectAid(): 固定长度的 Select AID 负载。 */
     public static byte[] frameSelectAid() {
         return wrapFrame(0x00a4, SELECT_AID, SELECT_AID.length);
     }
 
-    /** frameStoreData(long): tag=0x80E2，内层 10 字节。 */
+    /** frameStoreData(long): 存储类外层封装，内层定长。 */
     public static byte[] frameStoreData(long v) {
         byte[] inner = new byte[10];
         inner[0] = (byte) 0x88;
@@ -74,7 +74,7 @@ public final class FrameCodec {
         return wrapFrame(0x80e2, inner, inner.length);
     }
 
-    /** frameStoreChunk(int, int, byte[]): tag=0x80E2，内层 [a, b, len] + data；data 长度 1..240。 */
+    /** frameStoreChunk(int, int, byte[]): 存储类外层封装，内层 [a, b, len] + data；data 长度 1..240。 */
     public static byte[] frameStoreChunk(int a, int b, byte[] data) {
         if (data == null) {
             return null;
@@ -92,7 +92,7 @@ public final class FrameCodec {
     }
 
     /**
-     * frameAuth(int x, byte[] a1..a5): tag=0x0082。
+     * frameAuth(int x, byte[] a1..a5): 认证类外层封装。
      * 内层 = 82 | (x<<4) | total | 五段 TLV：
      *   [0..3] 各段 = tagByte(0x93/0x81/0x82/0x85) | len | data
      *   [4]    = 0x5F 0x37 | len | data
@@ -176,7 +176,7 @@ public final class FrameCodec {
         }
     }
 
-    /** frameHeartbeat(byte[16]): tag=0x2A23，内层 24 字节。 */
+    /** frameHeartbeat(byte[16]): 控制面外层封装，内层定长。 */
     public static byte[] frameHeartbeat(byte[] payload) {
         if (payload == null || payload.length != 16) {
             return null;
@@ -206,7 +206,7 @@ public final class FrameCodec {
         return wrapFrame(cmd, data, len);
     }
 
-    /** frameControl(byte[]): tag=0x2A23，内层 = 01 35 80 12 80 00 30 | data | 23；data 长度 1..400。 */
+    /** frameControl(byte[]): 控制面外层封装，内层 = 固定头 | data | 固定尾；data 长度 1..400。 */
     public static byte[] frameControl(byte[] data) {
         if (data == null) {
             return null;
@@ -228,7 +228,7 @@ public final class FrameCodec {
         return wrapFrame(0x2a23, inner, inner.length);
     }
 
-    /** frameOperate(byte[] data, byte[8] mac): tag=0x8070，内层 = 80 00 18 | data | mac。 */
+    /** frameOperate(byte[] data, byte[8] mac): 控车类外层封装，内层 = 固定头 | data | mac。 */
     public static byte[] frameOperate(byte[] data, byte[] mac) {
         if (data == null || mac == null) {
             return null;
@@ -246,7 +246,7 @@ public final class FrameCodec {
         return wrapFrame(0x8070, inner, inner.length);
     }
 
-    /** frameU2f(byte[] data, byte[8] mac): tag=0x8074，内层 = 00 00 (len+8) | data | mac。 */
+    /** frameU2f(byte[] data, byte[8] mac): U2F 类外层封装，内层 = 长度段 | data | mac。 */
     public static byte[] frameU2f(byte[] data, byte[] mac) {
         if (data == null || mac == null) {
             return null;
