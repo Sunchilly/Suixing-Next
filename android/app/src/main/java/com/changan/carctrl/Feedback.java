@@ -29,7 +29,7 @@ public final class Feedback {
 
     private Feedback() {}
 
-    /** 构建时注入的中转地址；空串表示未配置，走浏览器通道。 */
+    /** 构建时注入的中转地址；空串表示未配置，走直连或浏览器通道。 */
     public static String endpoint() {
         try {
             String v = BuildConfig.FEEDBACK_ENDPOINT;
@@ -39,8 +39,28 @@ public final class Feedback {
         }
     }
 
+    /** 构建时注入的仓库接口凭据（仅 Issues 写权限）；空串表示未内置。 */
+    private static String token() {
+        try {
+            String v = BuildConfig.FEEDBACK_TOKEN;
+            return v == null ? "" : v.trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private static String repo() {
+        try {
+            String v = BuildConfig.FEEDBACK_REPO;
+            return v == null || v.trim().isEmpty() ? "Sunchilly/Suixing-Key" : v.trim();
+        } catch (Throwable t) {
+            return "Sunchilly/Suixing-Key";
+        }
+    }
+
+    /** 能匿名提交：配了中转，或内置了仓库凭据。 */
     public static boolean anonymousReady() {
-        return !endpoint().isEmpty();
+        return !endpoint().isEmpty() || !token().isEmpty();
     }
 
     /** 应用版本串，例如 5.3.0 (312)。 */
@@ -96,32 +116,13 @@ public final class Feedback {
         try {
             out.put("ok", false).put("title", t);
             String url = endpoint();
-            if (url.isEmpty()) {
-                return out.put("needWeb", true).put("webUrl", webUrl(ctx, t))
-                        .put("msg", "未配置匿名提交通道，已准备好预填内容，可在浏览器里提交");
+            if (!url.isEmpty()) return post(ctx, url, t, content, null);
+            String tk = token();
+            if (!tk.isEmpty()) {
+                return post(ctx, "https://api.github.com/repos/" + repo() + "/issues", t, content, tk);
             }
-            JSONObject payload = new JSONObject()
-                    .put("title", t)
-                    .put("body", body(ctx, content))
-                    .put("app", appVersion(ctx));
-            Http.Res r = Http.send(url, "POST", "application/json",
-                    payload.toString().getBytes(StandardCharsets.UTF_8),
-                    new String[][]{{"Accept", "application/json"}, {"User-Agent", "Suixing/" + appVersion(ctx)}},
-                    15000);
-            JSONObject j;
-            try {
-                j = new JSONObject(r.body == null ? "{}" : r.body);
-            } catch (Throwable e) {
-                j = new JSONObject();
-            }
-            boolean ok = r.code >= 200 && r.code < 300 && j.optBoolean("ok", false);
-            if (ok) {
-                return out.put("ok", true).put("number", j.optInt("number", 0))
-                        .put("issueUrl", j.optString("url", ""))
-                        .put("msg", "反馈已提交，感谢");
-            }
-            return out.put("ok", false).put("needWeb", true).put("webUrl", webUrl(ctx, t))
-                    .put("msg", j.optString("msg", "提交失败（HTTP " + r.code + "），可改用浏览器提交"));
+            return out.put("needWeb", true).put("webUrl", webUrl(ctx, t))
+                    .put("msg", "未配置匿名提交通道，已准备好预填内容，可在浏览器里提交");
         } catch (Throwable e) {
             SxLog.w(TAG, "反馈提交异常", e);
             try {
@@ -132,4 +133,49 @@ public final class Feedback {
             }
         }
     }
+
+    /**
+     * 发一条反馈到目标接口。bearer 为空表示走中转（中转自带凭据），非空表示直连仓库接口。
+     */
+    private static JSONObject post(Context ctx, String url, String title, String content, String bearer)
+            throws Exception {
+        JSONObject out = new JSONObject().put("ok", false).put("title", title);
+        JSONObject payload = new JSONObject()
+                .put("title", "[反馈] " + title)
+                .put("body", body(ctx, content));
+        if (bearer != null) {
+            org.json.JSONArray labels = new org.json.JSONArray();
+            labels.put("feedback");
+            payload.put("labels", labels);
+        }
+        java.util.List<String[]> hdrs = new java.util.ArrayList<>();
+        hdrs.add(new String[]{"Accept", "application/vnd.github+json"});
+        hdrs.add(new String[]{"User-Agent", "Suixing/" + appVersion(ctx)});
+        if (bearer != null) {
+            hdrs.add(new String[]{"Authorization", "Bearer " + bearer});
+            hdrs.add(new String[]{"X-GitHub-Api-Version", "2022-11-28"});
+        }
+        Http.Res r = Http.send(url, "POST", "application/json",
+                payload.toString().getBytes(StandardCharsets.UTF_8),
+                hdrs.toArray(new String[0][]), 20000);
+        JSONObject j;
+        try {
+            j = new JSONObject(r.body == null ? "{}" : r.body);
+        } catch (Throwable e) {
+            j = new JSONObject();
+        }
+        boolean ok = r.code >= 200 && r.code < 300
+                && (j.optInt("number", 0) > 0 || j.optBoolean("ok", false));
+        if (ok) {
+            return out.put("ok", true).put("number", j.optInt("number", 0))
+                    .put("issueUrl", j.optString("html_url", j.optString("url", "")))
+                    .put("msg", "反馈已提交，感谢");
+        }
+        String why = j.optString("message", "");
+        if (why.isEmpty()) why = j.optString("msg", "");
+        if (why.isEmpty()) why = "HTTP " + r.code;
+        return out.put("needWeb", true).put("webUrl", webUrl(ctx, title))
+                .put("msg", "提交失败（" + why + "），可改用浏览器提交");
+    }
 }
+

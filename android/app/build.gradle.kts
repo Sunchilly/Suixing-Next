@@ -47,7 +47,7 @@ android {
         applicationId = "com.changan.carctrl"
         minSdk = 26
         targetSdk = 37
-        versionCode = 314
+        versionCode = 315
         versionName = "5.3.0"
 
         // 调试期可注入的设备标识（32 位十六进制），用于与车厂 App 的标识做同源对照。
@@ -65,6 +65,17 @@ android {
             "String",
             "FEEDBACK_ENDPOINT",
             "\"${signingValue("feedback.endpoint", "SX_FEEDBACK_ENDPOINT")}\""
+        )
+        // 没有中转时直连仓库接口所需的仓库与凭据（仅 Issues 写权限，随构建注入，不入库）
+        buildConfigField(
+            "String",
+            "FEEDBACK_REPO",
+            "\"${signingValue("feedback.repo", "SX_FEEDBACK_REPO").ifBlank { "Sunchilly/Suixing-Key" }}\""
+        )
+        buildConfigField(
+            "String",
+            "FEEDBACK_TOKEN",
+            "\"${signingValue("feedback.token", "SX_FEEDBACK_TOKEN")}\""
         )
 
         // 只发 arm64：钥匙原生库仅有 arm64 版本，混入其它 ABI 会装不上
