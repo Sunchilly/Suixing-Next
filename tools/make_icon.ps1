@@ -4,8 +4,7 @@
 Add-Type -AssemblyName System.Drawing.Common
 Add-Type -AssemblyName System.Drawing
 
-$root = 'C:\Users\Administrator\WorkBuddy\Suixing-Key'
-if ($PSScriptRoot) { $root = Split-Path -Parent $PSScriptRoot }
+$root = Split-Path -Parent $PSScriptRoot
 $res = Join-Path $root 'android\app\src\main\res'
 $research = Join-Path $root 'research'
 if (-not (Test-Path $research)) { New-Item -ItemType Directory -Path $research | Out-Null }

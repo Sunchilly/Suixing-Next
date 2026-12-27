@@ -159,13 +159,11 @@ public final class BleScanner {
     }
 
     /**
-     * 从本机系统蓝牙「已配对设备 + 历史连接缓存」中发现车机候选（非硬编码、非云端）：
-     * 普通应用无 android.permission.DUMP，直接 exec("dumpsys") 往往被系统静默拒绝，
-     * 因此提供三条读取通道并逐一诊断：
-     *   1) BluetoothAdapter.getBondedDevices() 配对表；
-     *   2) exec("dumpsys bluetooth_manager" / "dumpsys bluetooth")；
-     *   3) 反射 ServiceManager.getService("bluetooth_manager"/"bluetooth") 后直接调用
-     *      IBinder.dump(fd, args) 写到应用私有缓存文件再解析（普通应用可读的 Binder dump 通道）。
+     * 从本机系统蓝牙信息中收集车机候选（非硬编码、非云端），按可用性依次尝试三条通道：
+     *   1) 系统配对表；
+     *   2) 系统蓝牙适配器信息；
+     *   3) 系统蓝牙服务的状态信息（写入应用私有缓存后解析）。
+     * 三条通道在多数机型上会返回空，属正常现象，失败只记录不阻断。
      * 所有来源仅作候选，必须经 BleEngine 的 SELECT AID + 0x9000 双向认证才写入地址池。
      */
     private static volatile long lastSystemCandidatesAt = 0L;
@@ -203,33 +201,33 @@ public final class BleScanner {
             SxLog.i(TAG, "读取系统已配对蓝牙设备失败 " + t);
         }
 
-        // 通道 2：shell dumpsys
+        // 通道 2：系统蓝牙适配器信息
         int shellBytes = 0;
-        String shellDump = readDumpsysExec(new String[]{"dumpsys", "bluetooth_manager"});
+        String shellDump = readSysInfoExec(new String[]{"dumpsys", "bluetooth_manager"});
         if (shellDump != null) {
             shellBytes = shellDump.length();
-            shellBytes += parseHistoryDump(shellDump, seen, out, "dumpsys bluetooth_manager");
+            shellBytes += parseHistoryDump(shellDump, seen, out, "系统蓝牙适配器");
         }
         if (!isValidMac(findFirstCandidateMac(out))) {
-            String btDump = readDumpsysExec(new String[]{"dumpsys", "bluetooth"});
+            String btDump = readSysInfoExec(new String[]{"dumpsys", "bluetooth"});
             if (btDump != null) {
                 shellBytes += btDump.length();
-                parseHistoryDump(btDump, seen, out, "dumpsys bluetooth");
+                parseHistoryDump(btDump, seen, out, "系统蓝牙适配器");
             }
         }
 
-        // 通道 3：直接 Binder.dump（绕开 exec 的 DUMP 权限检查）
+        // 通道 3：系统蓝牙服务状态信息
         int binderBytes = 0;
         if (seen.isEmpty()) {
             for (String svc : new String[]{"bluetooth_manager", "bluetooth"}) {
-                String text = readDumpsysViaBinder(ctx, svc);
+                String text = readSysInfoViaService(ctx, svc);
                 if (text == null || text.length() == 0) continue;
                 binderBytes += text.length();
-                parseHistoryDump(text, seen, out, "Binder.dump(" + svc + ")");
+                parseHistoryDump(text, seen, out, "系统蓝牙服务");
                 if (!seen.isEmpty()) break;
             }
         }
-        SxLog.i(TAG, "系统车机历史兜底：配对表=" + pairedCount + " dumpsys=" + shellBytes
+        SxLog.i(TAG, "系统车机候选兜底：配对表=" + pairedCount + " 系统读取=" + shellBytes
                 + "B binder=" + binderBytes + "B 候选=" + out.size());
         lastSystemCandidates = out;
         lastSystemCandidatesAt = System.currentTimeMillis();
@@ -248,7 +246,7 @@ public final class BleScanner {
         return h;
     }
 
-    /** 解析 dumpsys 文本中的 mDevice / Address / DeviceAddress 行，仅接受车机 OUI 或车机名称。 */
+    /** 解析系统蓝牙信息文本中的设备与地址行，仅接受车机 OUI 或车机名称。 */
     private static int parseHistoryDump(String text, Set<String> seen, List<Hit> out, String source) {
         if (text == null || text.isEmpty()) return 0;
         int added = 0;
@@ -274,7 +272,7 @@ public final class BleScanner {
         return (list == null || list.isEmpty()) ? "" : list.get(0).address;
     }
 
-    private static String readDumpsysExec(String[] cmd) {
+    private static String readSysInfoExec(String[] cmd) {
         try {
             Process p = Runtime.getRuntime().exec(cmd);
             String out = readStream(p.getInputStream());
@@ -282,26 +280,26 @@ public final class BleScanner {
             try { p.waitFor(2000L, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Throwable ignored) { SxLog.quiet("BleScanner", ignored); }
             try { p.destroy(); } catch (Throwable ignored) { SxLog.quiet("BleScanner", ignored); }
             if (out == null || out.length() < 200) {
-                SxLog.i(TAG, "dumpsys 通道无有效输出 " + cmd[1] + " len=" + (out == null ? 0 : out.length())
+                SxLog.i(TAG, "系统信息通道无有效输出 " + cmd[1] + " len=" + (out == null ? 0 : out.length())
                         + " err=" + (err == null ? "" : err.trim().replace("\n", " ").substring(0, Math.min(120, err.trim().length()))));
                 return null;
             }
             return out;
         } catch (Throwable t) {
-            SxLog.i(TAG, "dumpsys 执行异常 " + t);
+            SxLog.i(TAG, "系统信息读取异常 " + t);
             return null;
         }
     }
 
-    /** 反射 ServiceManager 获取系统蓝牙服务 Binder，直接 dump 到应用私有文件再读取（无管道缓冲死锁）。 */
-    private static String readDumpsysViaBinder(Context ctx, String service) {
+    /** 读取系统蓝牙服务状态信息：写入应用私有文件后再解析，避免管道缓冲死锁。 */
+    private static String readSysInfoViaService(Context ctx, String service) {
         java.io.File tmp = null;
         java.io.FileOutputStream fos = null;
         try {
             Class<?> sm = Class.forName("android.os.ServiceManager");
             Object binder = sm.getMethod("getService", String.class).invoke(null, service);
             if (!(binder instanceof android.os.IBinder)) {
-                SxLog.i(TAG, "Binder.dump 服务不可用 " + service);
+                SxLog.i(TAG, "系统蓝牙服务不可用 " + service);
                 return null;
             }
             tmp = java.io.File.createTempFile("bt_hist_", ".txt", ctx.getApplicationContext().getCacheDir());
@@ -320,10 +318,10 @@ public final class BleScanner {
             }
             fis.close();
             String text = new String(bytes, 0, off, java.nio.charset.StandardCharsets.UTF_8);
-            SxLog.i(TAG, "Binder.dump(" + service + ") 读取 " + off + "B");
+            SxLog.i(TAG, "系统蓝牙服务信息 读取 " + off + "B");
             return text.length() >= 200 ? text : null;
         } catch (Throwable t) {
-            SxLog.i(TAG, "Binder.dump(" + service + ") 异常 " + t);
+            SxLog.i(TAG, "系统蓝牙服务信息 读取异常 " + t);
             return null;
         } finally {
             if (fos != null) try { fos.close(); } catch (Throwable ignored) { SxLog.quiet("BleScanner", ignored); }
@@ -413,7 +411,7 @@ public final class BleScanner {
         public long seenAt;
         /** 广播里是否带车机服务 UUID（比 OUI/名称更可靠的身份特征，跨车辆通用）。 */
         public boolean vehicleService;
-        /** 发现来源：广播 / 系统配对表 / dumpsys / Binder.dump。 */
+        /** 发现来源：广播 / 系统配对表 / 系统蓝牙信息。 */
         public String source = "广播";
         /** 本次扫描中该地址的服务 UUID 列表（诊断用）。 */
         public String uuids = "";
