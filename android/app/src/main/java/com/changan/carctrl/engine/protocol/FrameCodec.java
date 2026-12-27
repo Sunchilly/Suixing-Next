@@ -12,7 +12,7 @@ public final class FrameCodec {
     private static final Object SEQ_LOCK = new Object();
     private static int seq = 0x21;
 
-    // 常量表（来自 libsxdk.so .rodata）
+    // 常量表（来自 libsxcore.so .rodata）
     private static final byte[] SELECT_AID = {
             0x04, 0x00, 0x0a, (byte) 0xd2, 0x76, 0x00, 0x01, 0x18, 0x53, 0x47, 0x41, 0x00, 0x01
     };

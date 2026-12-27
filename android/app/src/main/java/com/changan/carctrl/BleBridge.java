@@ -506,7 +506,7 @@ public final class BleBridge {
             o.put("tokenSrc", src);
             String vin = sp.getString("vin", "");
             // ① 优先走车厂钥匙库链路：按设备指纹查钥匙记录 → 下载 → 解出钥匙材料与车辆蓝牙地址。
-            //    这条链路与车厂 App 完全一致，只有它下发的材料带车内启动授权。
+            //    这条链路与云端签发链路一致，只有它下发的材料带车内启动授权。
             try {
                 org.json.JSONObject v2 = com.changan.carctrl.V2Bridge.provision(context);
                 boolean v2ok = v2.optBoolean("ok", false);

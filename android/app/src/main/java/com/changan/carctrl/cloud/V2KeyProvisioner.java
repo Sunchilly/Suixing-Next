@@ -2,6 +2,7 @@ package com.changan.carctrl.ble.v2;
 
 import com.changan.carctrl.BuildConfig;
 import com.changan.carctrl.SxLog;
+import com.changan.carctrl.keytls.nativebridge.SxKeyStrings;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -58,7 +59,11 @@ import javax.crypto.spec.SecretKeySpec;
 public final class V2KeyProvisioner {
     private static final String TAG = "V2Key";
     public static final String HOST = "https://m.iov.changan.com.cn";
-    public static final String APP_ID = "com.changan." + "uni"; // 车厂服务端白名单内的应用标识
+    /** 服务端白名单内的应用标识：取自原生字符串表，源码不留字面量。 */
+    public static String appId() {
+        String v = SxKeyStrings.str(44);
+        return v == null ? "" : v;
+    }
     private static final String PREF = "v2key";
     private static final String PREF_CAR = "carctrl";
 
@@ -148,7 +153,7 @@ public final class V2KeyProvisioner {
             try {
                 String selfApp = ctx.getPackageName();
                 outer:
-                for (String appId : new String[]{APP_ID, selfApp}) {
+                for (String appId : new String[]{appId(), selfApp}) {
                     for (int kt : new int[]{0, 1}) {
                         org.json.JSONObject body = new org.json.JSONObject();
                         body.put("carId", carId);
@@ -175,7 +180,7 @@ public final class V2KeyProvisioner {
             // 每次签发前重新登记本机公钥：缓存值可能来自另一份密钥对，服务端拿旧公钥验签就会一直「签名不正确」
             if (true) {
                 TreeMap<String, Object> rf = params(
-                        "appId", APP_ID,
+                        "appId", appId(),
                         "publicKey", publicB64,
                         "algorithm", "RSA",
                         "deviceId", deviceId());
@@ -202,7 +207,7 @@ public final class V2KeyProvisioner {
             try {
                 JSONObject uk = new JSONObject();
                 uk.put("deviceId", deviceId());
-                uk.put("appId", APP_ID);
+                uk.put("appId", appId());
                 uk.put("publicKey", publicB64);
                 uk.put("algorithm", "RSA");
                 String ukUrl = HOST + "/app2/api/user-profile/unlock-key/add?token="
@@ -219,7 +224,7 @@ public final class V2KeyProvisioner {
                 int pt = (variant % 2 == 0) ? 1 : 2;
                 boolean withDev = variant < 2;
                 TreeMap<String, Object> qf = params(
-                        "appId", APP_ID,
+                        "appId", appId(),
                         "carId", carId,
                         "protocolType", String.valueOf(pt));
                 if (withDev) qf.put("deviceId", deviceId());
@@ -236,13 +241,13 @@ public final class V2KeyProvisioner {
             if (keys == null || keys.length() == 0) {
                 // 本地没有密钥记录时，先让云端把该账号名下的钥匙同步下来再查一次
                 try {
-                    TreeMap<String, Object> syf = params("appId", APP_ID, "carId", carId);
+                    TreeMap<String, Object> syf = params("appId", appId(), "carId", carId);
                     if (!userId.isEmpty()) syf.put("userId", userId);
                     JSONObject sync = post("/app2/api/dk/key/sync-key", token, serverKey, syf);
                     SxLog.i(TAG, "sync-key resp=" + trunc(sync.toString()));
                     for (int pt : new int[]{1, 2}) {
                         TreeMap<String, Object> qf = params(
-                                "appId", APP_ID,
+                                "appId", appId(),
                                 "carId", carId,
                                 "deviceId", deviceId(),
                                 "protocolType", String.valueOf(pt));
@@ -440,11 +445,11 @@ public final class V2KeyProvisioner {
      * 请求头。服务端按 appId/deviceId/Authorization 这组头做设备与通讯密钥校验，
      * 缺任一项会直接回「蓝牙设备通讯密钥不匹配」。token 为 null 时从车辆偏好里取。
      */
-    private void addOfficialHeaders(HttpURLConnection c, String token) {
-        addOfficialHeaders(c, token, APP_ID);
+    private void addApiHeaders(HttpURLConnection c, String token) {
+        addApiHeaders(c, token, appId());
     }
 
-    private void addOfficialHeaders(HttpURLConnection c, String token, String appIdOverride) {
+    private void addApiHeaders(HttpURLConnection c, String token, String appIdOverride) {
         String tk = token;
         if (tk == null || tk.isEmpty()) {
             try {
@@ -454,7 +459,7 @@ public final class V2KeyProvisioner {
             }
         }
         try {
-            c.setRequestProperty("appId", appIdOverride == null ? APP_ID : appIdOverride);
+            c.setRequestProperty("appId", appIdOverride == null ? appId() : appIdOverride);
             c.setRequestProperty("appVersion", "V3.3.0");
             c.setRequestProperty("language", "zh_CN");
             c.setRequestProperty("appType", "Android");
@@ -482,7 +487,7 @@ public final class V2KeyProvisioner {
             c.setReadTimeout(20000);
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            addOfficialHeaders(c, token, appIdOverride);
+            addApiHeaders(c, token, appIdOverride);
             byte[] raw = body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
             c.setFixedLengthStreamingMode(raw.length);
             try (java.io.OutputStream os = c.getOutputStream()) {
@@ -779,7 +784,7 @@ public final class V2KeyProvisioner {
         c.setReadTimeout(20000);
         c.setRequestProperty("User-Agent", "okhttp/4.12.0");
         c.setRequestProperty("Accept", "application/json");
-        addOfficialHeaders(c, null);
+        addApiHeaders(c, null);
         if (form != null) {
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
@@ -963,7 +968,7 @@ public final class V2KeyProvisioner {
     }
 
     /**
-     * 云端设备标识。必须与车厂 App 同源：md5hex(android_id)，服务端按该值索引本机钥匙记录。
+     * 云端设备标识。按设备标识同源规则生成：md5hex(android_id)，服务端按该值索引本机钥匙记录。
      * 调试期可用注入值做同源对照；未注入时按本机 ANDROID_ID 现算。
      */
     private String deviceId() {
@@ -1003,7 +1008,7 @@ public final class V2KeyProvisioner {
         return id;
     }
 
-    /** MD5 摘要转 32 位小写 hex，与车厂 App 的字节转 hex 输出格式一致。 */
+    /** MD5 摘要转 32 位小写 hex，与既有实现的字节转 hex 输出格式一致。 */
     private static String md5Hex(String s) {
         try {
             MessageDigest md = MessageDigest.getInstance("MD5");

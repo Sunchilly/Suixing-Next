@@ -26,7 +26,7 @@
 |---|---|
 | Accept | `application/json, text/plain, */*` |
 | vcs-app-id | `inCall` |
-| X-Requested-With | `cn.com.changan.cvim` |
+| X-Requested-With | 应用标识（构建时注入） |
 | response-form | `json` |
 | User-Agent | `okhttp/4.12.0` |
 

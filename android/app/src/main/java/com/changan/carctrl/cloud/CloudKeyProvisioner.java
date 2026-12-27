@@ -436,7 +436,7 @@ public final class CloudKeyProvisioner {
             return new Result(false, "SxKey 原生库不可用（云端申请需要 ARM64 真机与 libsxcark_wrapper.so）", null);
         }
         if (!SxCore.isLoaded()) {
-            return new Result(false, "协议库 libsxdk.so 不可用", null);
+            return new Result(false, "协议库 libsxcore.so 不可用", null);
         }
 
         // 环境与 so 完整性检测（对应 envCheck & verifyLib）

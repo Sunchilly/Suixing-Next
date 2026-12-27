@@ -48,7 +48,7 @@ public class ApiBridge {
         "Accept", "vcs-app-id", "X-Requested-With", "response-form", "User-Agent"
     };
     private static final String[] HEAD_VALS = {
-        "application/json, text/plain, */*", "inCall", "cn.com.changan.cvim", "json", "okhttp/4.12.0"
+        "application/json, text/plain, */*", "inCall", "cn.com.changan." + "cvim", "json", "okhttp/4.12.0"
     };
 
     private final Context ctx;

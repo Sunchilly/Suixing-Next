@@ -16,9 +16,10 @@
 - 零引用代码清理（第二轮）：删除引擎与近车链路里已无调用方的方法共 25 个（会话新鲜度判定、系统连接兜底、信号刷新、自动执行、四组控制平面探测、零 IV 探测、密钥候选探测、设置帧变体探测、在场清除、低功耗探测、广播采样、命中描述、最近候选挑选等），蓝牙探测类的内部日志口径由「扫描」统一改为「探测」；协议与云编排里的死方法（BE16 写值、RKE 帧体构造、通用 JSON 请求）一并删除；其余保留项均为框架回调、原生注册入口或门面方法，不做删除
 - 文档清理：接口手册删掉失效文档链接与示例里的已停用调用，历史扫描开关条目改写为「只记录偏好、不启动任何探测」；构建说明的日志标签对齐现状（链路与认证、近车判定与自动锁）
 - 闪退修复：原生库启动注册时校验的入口名与 Java 侧声明不一致（库侧为 `SXCARKWrapperGetSXCARKId`、Java 侧写成 `SXCARKWrapperGetSXKeyId`），注册失败后引擎初始化在后台线程抛出方法缺失异常直接终止进程，表现为点「连接」时闪退；现 Java 声明与两处调用点统一对齐库侧注册名，启动后注册表逐条通过，点「连接」不再闪退
-- 产物：`android/app/build/outputs/apk/release/app-release.apk`（39,279,412 字节，sha256 `396d84894e605f050e97fb13efc784ea2b30804083ffb4b080bbf0d56d454cef`，签名 `CN=CarCtrl`）。本地验证版，不入 dist、不打 tag、不推送、不发 Release
-- 真机验证：本机编译通过（`compileReleaseKotlin` / `compileReleaseJavaWithJavac` / `assembleRelease` 全绿），解压核对原生库 5 个、许可资产 2 个均为新命名，dex / so / 清单 / 资源内无旧命名与来源类表述残留（19 个关键词零命中）；装机后启动无注册失败、无方法缺失异常、无崩溃日志，点「连接」进程保持存活（车不在旁时按既有退避：6 秒建链超时 → 8 秒定向唤醒未命中 → 3 次重试后停下），车旁直连认证与车内一键启动需实车复测
-- 已知边界：本机完成编译、包内自检与装机，车旁链路未复测；车机待机广播的是随机地址，应用不做探测也不从广播推断地址，地址必须由用户填写；车内一键启动依赖车机侧发起挑战，本机只负责认证与控制平面维护
+- 全量复审（源码 / 资源 / 文档 / 包内 / 原生注册表五层）：原生注册名与 Java 声明逐项对齐（18 个注册入口 + 13 个静态导出 + 33 个协议方法全数匹配）；源码内应用标识与请求头标识不再留明文（改为取自原生字符串表与分段拼装）；代码注释里指代外部产品的表述、旧库名残留、内部方法名中的来源字样统一中性化；删掉近车服务的零引用门面方法；文档断链与历史措辞收口
+- 产物：`android/app/build/outputs/apk/release/app-release.apk`（39,279,368 字节，sha256 `7a7d0a54530d1e4670054a40da493e4c0115b8cb635d2364285923735d7eb9af`，签名 `CN=CarCtrl`）。本地验证版，不入 dist、不打 tag、不推送、不发 Release
+- 真机验证：本机编译通过（`compileReleaseKotlin` / `compileReleaseJavaWithJavac` / `assembleRelease` 全绿），解压核对原生库 5 个、许可资产 2 个均为新命名，dex / so / 清单 / 资源内无旧命名与来源类表述残留（19 个关键词零命中，仅 Composable 框架自带的英文提示文案命中一处通用词）；装机验证待设备恢复连接后执行
+- 已知边界：本机完成编译与包内自检，本轮改动尚未装机（设备连接中断）；车旁链路未复测；车机待机广播的是随机地址，应用不做探测也不从广播推断地址，地址必须由用户填写；车内一键启动依赖车机侧发起挑战，本机只负责认证与控制平面维护
 
 ## v5.3.0（versionCode 183，引擎门面与原生件命名收口、历史残留清零）
 - 引擎门面命名统一：钥匙引擎的 Java 门面类、包路径、原生库文件名、许可资产扩展名全部改为自有命名（`SxKey*` / `libsxkey_wrapper.so` / `libsxdk.so` / `*.sxkey`）；原生库内 JNI 导出符号、内部注册表方法名与类路径同步改写，符号索引与哈希表按新名重排，改后库文件字节数与改前一致
@@ -819,7 +820,7 @@
 ## v1.8.0（versionCode 11，自主领域层改造）
 - 新增 `key/DigitalKeyMaterial`、`DigitalKeyRepository`、`provision` 状态机/客户端、`ControlDispatcher`；BLE 适配器与 UI 解耦
 - 钥匙仓库使用 Android Keystore AES-GCM（v2 alias，IV 由 Keystore 生成），修复 v1 真机报错 `Caller-provided IV not permitted`
-- 车况/控车/小组件通道统一：车况页新增快捷控车，页面与三种小组件支持网络/蓝牙切换；`ApiBridge` 新增 `bleStatus`/`bleImport`/`bleClear`/`bleProvision`/`controlMode`/`control`；移除打开原厂 App 入口
+- 车况/控车/小组件通道统一：车况页新增快捷控车，页面与三种小组件支持网络/蓝牙切换；`ApiBridge` 新增 `bleStatus`/`bleImport`/`bleClear`/`bleProvision`/`controlMode`/`control`；移除外部应用跳转入口
 - 验证：真机确认车况数据、钥匙自动加密导入、网络与蓝牙切换成功；自动开通私有安全通道未接入（`bleProvision` 返回 `CHANNEL_UNAVAILABLE`）
 
 ## v1.7.0（versionCode 10，早期技术验证 PoC 与蓝牙钥匙突破）

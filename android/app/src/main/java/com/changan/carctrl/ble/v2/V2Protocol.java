@@ -10,7 +10,7 @@ import java.util.TreeMap;
 import javax.crypto.Cipher;
 
 /**
- * V2 蓝牙数字钥匙协议层（GPD/AUTH 认证、RKE 点火/熄火帧、云端签名信封）。
+ * V2 蓝牙数字钥匙协议层（认证、RKE 动作帧、云端签名信封）。
  *
  * 算法原语与常量来自公开向量集；所有密码学原语由 V2Crypto 提供。
  * 本类不内置任何账号、车辆、钥匙材料；密钥与会话参数由调用方在运行时注入。

@@ -2,7 +2,7 @@ package com.changan.carctrl.keytls.nativebridge;
 
 import com.changan.carctrl.keys.core.SxCore;
 
-/** libsxdk.so 内置字符串表的 Java 访问（带缓存、native 不可用时给保守默认值）。 */
+/** libsxcore.so 内置字符串表的 Java 访问（带缓存、native 不可用时给保守默认值）。 */
 public final class SxKeyStrings {
     private static final String[] CACHE = new String[64];
 

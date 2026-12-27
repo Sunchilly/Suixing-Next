@@ -1,7 +1,7 @@
 package com.changan.carctrl.keys.core;
 
 /**
- * libsxdk.so 的 JNI 门面（33 个 native 方法，签名与原生库导出表一致）。
+ * libsxcore.so 的 JNI 门面（33 个 native 方法，签名与原生库导出表一致）。
  *
  * 云端申请/下载蓝牙钥匙流程需要以下方法：
  *  - envCheck()/verifyLib(): 环境与 so 完整性检测

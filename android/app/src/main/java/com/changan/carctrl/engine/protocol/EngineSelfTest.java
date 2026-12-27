@@ -12,7 +12,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * 纯 Java 协议引擎 vs libsxdk.so 原生实现的逐字节比对。
+ * 纯 Java 协议引擎 vs libsxcore.so 原生实现的逐字节比对。
  * 覆盖：crc16 / opCode / hexEncode / 全部 frame* / plain* / heartbeat / controlIv /
  *       u2fTriggerTlv / extractSga / pad / buildEngine / buildCsrBody / wrapCsr。
  * 帧函数带全局 seq（初始 0x21），每个用例两端都先 resetSeq()。

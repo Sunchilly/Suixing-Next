@@ -53,13 +53,10 @@ public class NearbyScanService extends Service {
         try {
             ctx.startService(i);
         } catch (Throwable t) {
-            SxLog.w(TAG, "启动后台扫描服务失败", t);
+            SxLog.w(TAG, "启动后台探测服务失败", t);
         }
     }
 
-    public static void unregister(Context ctx) {
-        register(ctx, null);
-    }
 
     public static String registeredMac() {
         return registeredMac;
