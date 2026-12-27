@@ -20,7 +20,7 @@ git grep -nE 'CHANVK1:[A-Za-z0-9]|access_token|client_secret' --cached
 
 若命中，立刻 `git reset HEAD <file>` 并加入 `.gitignore`，不要提交后靠后续 commit 删除（历史里仍会残留）。
 
-## 已做的加固
+## 已做的防护
 
 - `AndroidManifest.xml`：`allowBackup="false"`、`usesCleartextTraffic="false"`、蓝牙扫描 `neverForLocation`。
 - `web/server.js`（仅本地联调用的可选服务）：静态文件白名单、Host/Origin 校验、移除 `ACAO:*`，防止泄露会话与跨站 CSRF 控车。主客户端不依赖它运行。

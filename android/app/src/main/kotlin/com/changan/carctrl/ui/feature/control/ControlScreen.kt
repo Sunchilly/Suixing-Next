@@ -228,12 +228,12 @@ fun ControlPage(
                 Column(Modifier.weight(1f)) {
                     Text("车机蓝牙地址", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
                     Text(
-                        if (ui.macBound.isEmpty()) "未绑定 · 点此自动搜索附近车机"
+                        if (ui.macBound.isEmpty()) "未绑定 · 点此填写车机真实蓝牙地址"
                         else "已绑定车机地址 · 点按可改",
                         fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Text("选择 ›", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("填写 ›", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(10.dp))
             Text(ui.bleText, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

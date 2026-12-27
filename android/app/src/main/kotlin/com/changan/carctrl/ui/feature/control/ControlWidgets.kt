@@ -87,10 +87,10 @@ internal fun BleStatusBar(onBind: () -> Unit) {
         gatt -> "正在与车机完成双向认证，稍等几秒"
         advNear -> "广播 ${advRssi}dBm" + (if (advDist >= 0) " · " + fmtBleDist(advDist) else "") +
             "，绑定真实地址后可直连"
-        !macOk -> "绑定的地址不像车机，点下方「车机蓝牙地址」重新选或清除"
+        !macOk -> "填的地址不像车机，点下方「车机蓝牙地址」重填或清除"
         mac.isNotEmpty() -> "已绑定车机地址 · 点右侧或点此刷新"
         err.isNotEmpty() -> err
-        else -> "点此刷新，或到下方「车机蓝牙地址」绑定一次"
+        else -> "点此刷新，或到下方「车机蓝牙地址」填一次真实地址"
     }
 
     Row(
@@ -117,7 +117,7 @@ internal fun BleStatusBar(onBind: () -> Unit) {
             modifier = Modifier.clickable(enabled = !binding) {
                 binding = true
                 scope.launch {
-                    // 未绑定时先让应用自己从云端取地址并认证，取不到再退回手动选择
+                    // 未填地址时先提示去填；填好了点这里就按该地址建链认证
                     val auto = CarApi.bleAutoBind(ctx)
                     if (!auto.optBoolean("ok", false)) onBind()
                     kotlinx.coroutines.delay(3500)

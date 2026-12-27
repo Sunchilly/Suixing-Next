@@ -230,7 +230,7 @@ fun SxApp() {
             text = {
                 Column {
                     Text(
-                        "随行靠蓝牙直接连车：搜索附近车辆、判断靠近与离开、下发开锁上锁与升降窗指令，全部依赖「附近设备」权限。",
+                        "随行靠蓝牙直接连车：按已填的车机地址直连认证、判断靠近与离开、下发开锁上锁与升降窗指令，全部依赖「附近设备」权限。",
                         fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(Modifier.height(9.dp))

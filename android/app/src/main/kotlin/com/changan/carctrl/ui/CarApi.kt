@@ -73,29 +73,15 @@ object CarApi {
 
     suspend fun bleProvision(ctx: Context): JSONObject = call(ctx, "bleEnsureKey", JSONObject().put("force", true))
 
-    /** 车机广播的是未解析地址，真实地址靠自动搜索/系统配对表/手填绑定。 */
-    suspend fun blePairedDevices(ctx: Context): JSONObject = call(ctx, "blePairedDevices")
-
+    /** 车机地址只由用户手填绑定，本应用不提供扫描发现。 */
     suspend fun bleBindMac(ctx: Context, mac: String): JSONObject =
         call(ctx, "bleBindMac", JSONObject().put("mac", mac))
 
-    /** 按已绑定地址做一次自动搜索/建链验证（不发控车指令）。 */
+    /** 按已绑定地址做一次建链验证（不发控车指令）。 */
     suspend fun bleAutoBind(ctx: Context): JSONObject = call(ctx, "bleAutoBind")
-
-    /** 手动搜索附近车机一次（只扫描列候选，不发指令、不自动绑定）。 */
-    suspend fun bleScanOnce(ctx: Context): JSONObject = call(ctx, "bleScanOnce")
 
     /** 清除已绑定车机地址（绑错了用它恢复）。 */
     suspend fun bleClearMac(ctx: Context): JSONObject = call(ctx, "bleClearMac")
-
-    /** 从本账号云端车辆/钥匙接口里找车机 BLE MAC 候选（找不到返回空）。 */
-    suspend fun bleCloudProbe(ctx: Context): JSONObject = call(ctx, "bleCloudProbe")
-
-    /** 远程解锁唤醒整车，趁车机重新广播的窗口长扫一轮，列出附近所有广播设备。 */
-    suspend fun bleWarmDiscover(ctx: Context): JSONObject = call(ctx, "bleWarmDiscover")
-
-    /** 与附近车机做一次系统蓝牙配对：拿到 IRK 后待机随机地址才能解析成固定地址。 */
-    suspend fun blePairVehicle(ctx: Context): JSONObject = call(ctx, "blePairVehicle")
 
     suspend fun setAutoUnlock(ctx: Context, on: Boolean): JSONObject =
         call(ctx, "bleAutoUnlock", JSONObject().put("enable", on))

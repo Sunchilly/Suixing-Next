@@ -151,15 +151,10 @@ public final class BleBridge {
                     .put("advertName", BleScanner.lastAdvertName())
                     .put("advertNear", advFresh)
                     .put("advertDistance", advFresh ? BleScanner.distanceMeters(advRssi) : -1.0);
-            // 绑定地址是否像车机（防止把耳机/手表这类已配对设备误绑成车机）
+            // 绑定地址是否像车机（防止误填耳机/手表这类地址）
             String boundMac = BleScanner.knownMac(context);
             o.put("macIsVehicle", boundMac.isEmpty() || BleScanner.isVehicleOui(boundMac)
                     || BleScanner.isVehicleName(boundMac));
-            JSONArray candidates = new JSONArray();
-            for (BleScanner.Hit h : BleScanner.systemCandidates(context)) {
-                candidates.put(new JSONObject().put("mac", h.address).put("name", h.name == null ? "" : h.name));
-            }
-            o.put("pairedCandidates", candidates);
             android.content.SharedPreferences sp = context.getSharedPreferences("dk_vkey", Context.MODE_PRIVATE);
             o.put("autoIntervalSec", com.changan.carctrl.ble.NearUnlockService.intervalSec(context));
             boolean autoNear = sp.getBoolean(com.changan.carctrl.ble.NearUnlockService.PREF_ENABLED, false);
@@ -723,84 +718,48 @@ public final class BleBridge {
     }
 
     /**
-     * App 端全自动搜索并绑定车辆：后台线程执行「云端档案候选 → 已学地址池 → 硬件过滤扫描
-     * → SELECT AID → 本机数字钥匙双向认证 9000」，认证通过自动写入地址池。
-     * 全程在后台线程执行，不需要电脑或手动输入 MAC。
+     * 按已绑定地址做一次建链验证：不做任何扫描/搜索，只用用户填写的车机真实地址
+     * 走 SELECT AID + 本机数字钥匙双向认证 9000，通过即说明地址正确、链路可用。
      */
     public static JSONObject startAutoBind(Context context) {
         JSONObject o = new JSONObject();
         try {
             if (autoBindRunning) {
-                return o.put("ok", true).put("running", true).put("msg", "自动搜索进行中…");
+                return o.put("ok", true).put("running", true).put("msg", "连接验证进行中…");
             }
             final DigitalKeyMaterial m = new DigitalKeyRepository(context).get();
             autoBindRunning = true;
-            autoBindNote = "正在自动获取车辆地址…";
+            autoBindNote = "正在用已绑定地址连接…";
             final Context app = context.getApplicationContext();
             SxTask.run("carctrl-autobind", () -> {
                 try {
-                    // 地址池为空时先尝试从本账号云端车辆/钥匙接口获取车机 MAC（不读其他应用私有数据）。
-                    // 云端候选只登记为直连目标，仍须经 SELECT AID + 0x9000 双向认证才能正式入池。
-                    java.util.List<String> candidates = new java.util.ArrayList<>();
-                    if (BleScanner.knownMac(app).isEmpty()) {
-                        try {
-                            org.json.JSONObject probe = new ApiBridge(app).cloudBleProbe();
-                            org.json.JSONArray macs = probe.optJSONArray("macs");
-                            if (macs != null) {
-                                for (int i = 0; i < macs.length(); i++) {
-                                    String mac = macs.optString(i, "").trim().toUpperCase(java.util.Locale.ROOT);
-                                    if (BleScanner.isValidMac(mac) && !candidates.contains(mac)) candidates.add(mac);
-                                }
-                            }
-                            SxLog.i("BleBridge", "云端候选车辆地址 " + candidates.size() + " 个");
-                        } catch (Throwable ignore) {
-                            SxLog.i("BleBridge", "云端地址探测跳过：" + ignore);
-                        }
+                    String mac = BleScanner.knownMac(app);
+                    if (mac.isEmpty()) {
+                        autoBindNote = "还没填车机地址：请点「车机蓝牙地址」填写车机的真实蓝牙地址";
+                        return;
                     }
                     if (m == null) {
-                        if (candidates.isEmpty()) {
-                            autoBindNote = "未取得车辆地址，请点「选择」手动绑定一次";
-                        } else {
-                            boolean bound = BleScanner.bindMac(app, candidates.get(0));
-                            autoBindNote = bound
-                                    ? "已登记车辆地址 " + BleScanner.knownMac(app) + "（缺本地钥匙，暂不做认证）"
-                                    : "地址登记失败";
-                        }
+                        autoBindNote = "已填地址 " + mac + "，但本地还没有数字钥匙，暂不做认证";
                         return;
                     }
                     BleEngine e = engine(app);
-                    if (candidates.isEmpty()) {
-                        boolean ok = e.connect(m, System.currentTimeMillis() + 40000L);
-                        autoBindNote = ok
-                                ? ("✅ 已自动绑定车辆 " + BleScanner.knownMac(app))
-                                : (e.lastError().isEmpty() ? "未发现可通过本机钥匙认证的车机" : e.lastError());
-                        return;
-                    }
-                    for (String mac : candidates) {
-                        BleScanner.bindMac(app, mac);
-                        e.release();
-                        boolean ok = e.connect(m, System.currentTimeMillis() + 25000L);
-                        SxLog.i("BleBridge", "候选 " + SxLog.mac(mac) + " 认证" + (ok ? "通过" : "未通过"));
-                        if (ok) {
-                            autoBindNote = "✅ 已自动绑定车辆 " + mac;
-                            return;
-                        }
-                    }
-                    autoBindNote = "候选地址均未通过认证：" + candidates.size() + " 个";
+                    boolean ok = e.connect(m, System.currentTimeMillis() + 40000L);
+                    autoBindNote = ok
+                            ? ("✅ 连接并通过认证 " + mac)
+                            : ("地址 " + mac + " 未通过：" + (e.lastError().isEmpty() ? "连接超时或认证失败" : e.lastError()));
                 } catch (Throwable t) {
-                    autoBindNote = "自动搜索异常：" + t;
+                    autoBindNote = "连接验证异常：" + t;
                 } finally {
                     autoBindRunning = false;
                 }
             });
-            o.put("ok", true).put("running", true).put("msg", "已开始自动搜索并绑定车辆");
+            o.put("ok", true).put("running", true).put("msg", "已开始按已绑定地址连接验证");
         } catch (Throwable t) {
             autoBindRunning = false;
-            try { o.put("ok", false).put("msg", "启动自动搜索失败：" + t); } catch (Throwable ignored) { SxLog.quiet("BleBridge", ignored); }
+            try { o.put("ok", false).put("msg", "启动连接验证失败：" + t); } catch (Throwable ignored) { SxLog.quiet("BleBridge", ignored); }
         }
         return o;
     }
-
     /** 手动绑定车机 BLE 地址（不写死默认值）：清空当前会话，下次控车直连该地址。 */
     public static JSONObject bindMac(Context context, String mac) {
         JSONObject o = new JSONObject();
@@ -819,127 +778,7 @@ public final class BleBridge {
         return o;
     }
 
-    /**
-     * 车机不主动广播 BLE，扫描基本抓不到它，所以车机地址要从系统已配对设备里挑：
-     * 车机与手机配对过（通话/媒体），它的经典地址和 BLE 地址是同一个控制器，
-     * 直接拿这个地址做 GATT 直连最省事；也支持用户手填。
-     */
-    public static JSONObject pairedDevices(Context context) {
-        JSONObject o = new JSONObject();
-        org.json.JSONArray arr = new org.json.JSONArray();
-        try {
-            android.bluetooth.BluetoothManager bm = (android.bluetooth.BluetoothManager)
-                    context.getApplicationContext().getSystemService(Context.BLUETOOTH_SERVICE);
-            android.bluetooth.BluetoothAdapter ad = bm == null ? null : bm.getAdapter();
-            if (ad != null && ad.isEnabled()) {
-                for (android.bluetooth.BluetoothDevice d : ad.getBondedDevices()) {
-                    if (d == null) continue;
-                    org.json.JSONObject it = new org.json.JSONObject();
-                    String addr = d.getAddress();
-                    if (!BleScanner.isValidMac(addr)) continue;
-                    String up = addr.toUpperCase(java.util.Locale.ROOT);
-                    it.put("address", up);
-                    String name = d.getName();
-                    it.put("name", name == null ? "" : name);
-                    // 是否是车机：车机 OUI 或车机名称关键词命中；耳机/手表等标为非车机，避免误绑
-                    it.put("vehicle", BleScanner.isVehicleOui(up) || BleScanner.isVehicleName(name));
-                    arr.put(it);
-                }
-                // 车机排前面，非车机（耳机/表/音箱）排后面，降低误点概率
-                java.util.List<org.json.JSONObject> sorted = new java.util.ArrayList<>();
-                for (int i = 0; i < arr.length(); i++) {
-                    org.json.JSONObject j = arr.optJSONObject(i);
-                    if (j != null) sorted.add(j);
-                }
-                sorted.sort((a, b) -> Boolean.compare(b.optBoolean("vehicle", false), a.optBoolean("vehicle", false)));
-                arr = new org.json.JSONArray();
-                for (org.json.JSONObject j : sorted) arr.put(j);
-            }
-            o.put("ok", true).put("devices", arr)
-                    .put("bound", BleScanner.knownMac(context));
-        } catch (Throwable t) {
-            try {
-                o.put("ok", false).put("msg", "读取已配对设备失败：" + t)
-                        .put("devices", arr).put("bound", "");
-            } catch (Throwable ignored) { SxLog.quiet("BleBridge", ignored); }
-        }
-        return o;
-    }
-
-    /**
-     * 手动搜索附近车机一次：无过滤扫描 + 广播服务标识识别 + 系统绑定表，
-     * 返回候选列表（含是否可直连）。仅扫描与列候选，不发任何控车指令、不自动绑定。
-     * 结果为空的常见原因：车机在熄火/深度休眠时不发广播，或手机后台扫描被系统限制。
-     */
-    public static JSONObject scanOnce(Context context) {
-        JSONObject o = new JSONObject();
-        org.json.JSONArray arr = new org.json.JSONArray();
-        try {
-            java.util.List<BleScanner.Hit> hits = BleScanner.discoverVehicles(context, 4000L,
-                    s -> SxLog.i("BleBridge", s));
-            java.util.List<BleScanner.Hit> ranked = BleScanner.rankVehicles(context, hits);
-            // 明细落日志：每台设备带来源标记（scan=本次广播扫到 / 系统来源=配对表或历史），便于判断是不是真扫到的
-            SxLog.i("BleBridge", "扫描明细：" + BleScanner.describeHits(hits));
-            SxLog.i("BleBridge", "车机候选：" + BleScanner.describeHits(ranked));
-            java.util.Set<String> connectable = new java.util.HashSet<>();
-            for (BleScanner.Hit h : ranked) connectable.add(h.address.toUpperCase(java.util.Locale.ROOT));
-            int vehicleCount = 0;
-            for (BleScanner.Hit h : hits) {
-                if (h == null || h.address == null) continue;
-                String up = h.address.toUpperCase(java.util.Locale.ROOT);
-                boolean vehicle = h.vehicleService || BleScanner.isVehicleName(h.name) || BleScanner.isVehicleOui(up);
-                if (vehicle) vehicleCount++;
-                org.json.JSONObject it = new org.json.JSONObject();
-                it.put("mac", up)
-                        .put("name", h.name == null ? "" : h.name)
-                        .put("rssi", h.rssi)
-                        .put("distance", BleScanner.distanceMeters(h.rssi))
-                        .put("vehicle", vehicle)
-                        .put("connectable", connectable.contains(up))
-                        .put("source", h.source == null ? "" : h.source)
-                        .put("uuids", h.uuids == null ? "" : h.uuids);
-                arr.put(it);
-            }
-            arr = sortByRssiDesc(arr);
-            o.put("ok", true)
-                    .put("devices", arr)
-                    .put("total", arr.length())
-                    .put("vehicleCount", vehicleCount)
-                    .put("advertRssi", BleScanner.lastAdvertRssi())
-                    .put("advertDistance", BleScanner.lastAdvertRssi() == 0
-                            ? -1.0 : BleScanner.distanceMeters(BleScanner.lastAdvertRssi()))
-                    .put("advertName", BleScanner.lastAdvertName())
-                    .put("bound", BleScanner.knownMac(context));
-        } catch (Throwable t) {
-            try {
-                // 权限缺失时系统抛的是 SecurityException，报"搜索失败"会让人以为附近真没车，
-                // 这里明确指到「附近设备」权限上，别让它看起来像车机不广播。
-                String s = String.valueOf(t);
-                boolean perm = t instanceof SecurityException || s.contains("BLUETOOTH_SCAN")
-                        || s.contains("BLUETOOTH_CONNECT") || s.contains("permission");
-                o.put("ok", false)
-                        .put("msg", perm
-                                ? "缺少蓝牙权限：请在系统设置里把「附近设备」改为允许，再回来重新搜索"
-                                : "搜索失败：" + t)
-                        .put("devices", arr);
-            } catch (Throwable ignored) { SxLog.quiet("BleBridge", ignored); }
-        }
-        return o;
-    }
-
-    private static org.json.JSONArray sortByRssiDesc(org.json.JSONArray src) {
-        java.util.List<org.json.JSONObject> list = new java.util.ArrayList<>();
-        for (int i = 0; i < src.length(); i++) {
-            org.json.JSONObject j = src.optJSONObject(i);
-            if (j != null) list.add(j);
-        }
-        list.sort((a, b) -> Integer.compare(b.optInt("rssi", -999), a.optInt("rssi", -999)));
-        org.json.JSONArray out = new org.json.JSONArray();
-        for (org.json.JSONObject j : list) out.put(j);
-        return out;
-    }
-
-    /** 清除已绑定/已学习的车辆地址，下次重新自动发现。 */    public static JSONObject clearMac(Context context) {
+    /** 清除已绑定的车辆地址，之后按新填写的地址连接。 */    public static JSONObject clearMac(Context context) {
         JSONObject o = new JSONObject();
         try {
             BleScanner.clearSavedMac(context);

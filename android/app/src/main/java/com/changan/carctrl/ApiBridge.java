@@ -332,14 +332,8 @@ public class ApiBridge {
                 case "openAutoStart": return BleBridge.openAutoStart(ctx).toString();
                 case "bleSetMode": return BleBridge.setCtrlMode(ctx, p.optString("mode", "cloud")).toString();
                 case "bleBindMac": return BleBridge.bindMac(ctx, p.optString("mac", "")).toString();
-                case "blePairedDevices": return BleBridge.pairedDevices(ctx).toString();
-            case "bleScanOnce": return BleBridge.scanOnce(ctx).toString();
                 case "bleClearMac": return BleBridge.clearMac(ctx).toString();
                 case "bleAutoBind": return BleBridge.startAutoBind(ctx).toString();
-                case "bleCloudProbe": return cloudBleProbe().toString();
-                case "bleWarmDiscover": return warmDiscover().toString();
-                // 与车机做一次系统配对：换 IRK，换来待机 RPA 能被解析成固定地址
-                case "blePairVehicle": return pairVehicle().toString();
                 // 长效连接状态：链路是否在、RSSI、连接/断开次数、最近事件（诊断用）
                 case "bleLink": return com.changan.carctrl.ble.NearUnlockService.linkStatus(ctx).toString();
             case "v2Status": return V2Bridge.status(ctx).toString();
@@ -690,61 +684,6 @@ public class ApiBridge {
             SxLog.e(TAG, "oaControl", e);
             o.put("ok", false).put("error", String.valueOf(e.getMessage()));
         }
-        return o;
-    }
-
-    /** 与附近车机做一次系统配对（换 IRK），成功后待机 RPA 才能解析成固定地址。 */
-    private JSONObject pairVehicle() throws Exception {
-        JSONObject o = new JSONObject();
-        try {
-            String r = com.changan.carctrl.ble.BleScanner.pairNearbyVehicle(ctx, 15000L, 25000L);
-            SxLog.i(TAG, "配对车机：" + r);
-            o.put("ok", r.contains("配对成功") || r.contains("已配对"));
-            o.put("msg", r);
-        } catch (Throwable t) {
-            SxLog.w(TAG, "配对车机异常", t);
-            o.put("ok", false).put("msg", "配对异常：" + t);
-        }
-        return o;
-    }
-
-    /**
-     * 唤醒后定向发现：先打车端预热（只唤醒 T-BOX，不解锁、不点火、不需控车码），
-     * 再趁车机重新开广播的窗口做一轮长扫描，把附近所有广播列出来供人挑本车。
-     */
-    private JSONObject warmDiscover() throws Exception {
-        JSONObject o = new JSONObject();
-        String tk = token();
-        String cid = carId();
-        if (tk.isEmpty() || cid.isEmpty()) return o.put("ok", false).put("error", "未登录");
-        boolean woke = false;
-        String wakeMsg = "";
-        try {
-            JSONObject w = request(BASE + "/app2/api/control/pre-wakeup?token=" + enc(tk)
-                    + "&carId=" + enc(cid), "POST", "");
-            woke = w.optInt("code", -1) == 0;
-            wakeMsg = w.optString("msg", "");
-            SxLog.i(TAG, "pre-wakeup code=" + w.optInt("code", -1) + " msg=" + wakeMsg);
-            o.put("wake", w);
-        } catch (Exception e) {
-            wakeMsg = String.valueOf(e.getMessage());
-            SxLog.w(TAG, "pre-wakeup failed", e);
-        }
-        o.put("wakeOk", woke).put("wakeMsg", wakeMsg);
-        // 车机蓝牙从被唤醒到开广播有几秒延迟，等一会儿再扫，扫 45 秒覆盖低频广播
-        Thread.sleep(8000L);
-        org.json.JSONArray devs = com.changan.carctrl.ble.BleScanner.rawList(ctx, 45000L);
-        SxLog.i(TAG, "唤醒发现结果 " + devs);
-        o.put("devices", devs);
-        int veh = 0;
-        for (int i = 0; i < devs.length(); i++) {
-            org.json.JSONObject d = devs.optJSONObject(i);
-            if (d != null && d.optBoolean("vehicle", false)) veh++;
-        }
-        o.put("vehicleCount", veh);
-        o.put("ok", true);
-        o.put("msg", (woke ? "已联网唤醒" : "唤醒未确认（" + wakeMsg + "）")
-                + "，扫到 " + devs.length() + " 台设备，其中带车机特征 " + veh + " 台");
         return o;
     }
 
@@ -1473,114 +1412,6 @@ public class ApiBridge {
     private JSONObject setPin(JSONObject p) throws Exception {
         sp.edit().putString("pinCode", p.optString("pin", "")).apply();
         return new JSONObject().put("ok", true);
-    }
-
-    /**
-     * 云端车机蓝牙地址探测（换手机 / 地址池为空时的自动定点连接来源）：
-     * 遍历本账号可用的云端车辆、车辆数据与数字钥匙接口，
-     * 采集字段名或值中含 MAC 地址的条目。只输出路径与 MAC，绝不输出 token/手机号/钥匙材料。
-     * 探测到的 MAC 仅作为候选，必须经 BleEngine SELECT AID + 0x9000 双向认证才能进入地址池。
-     */
-    public JSONObject cloudBleProbe() throws Exception {
-        JSONObject out = new JSONObject();
-        JSONArray hits = new JSONArray();
-        JSONArray errors = new JSONArray();
-        String tk = token(), cid = carId();
-        java.util.List<String[]> endpoints = new java.util.ArrayList<>();
-        endpoints.add(new String[]{"cars",
-                withToken(BASE + "/app2/api/user/cars?type=0&token=TOKEN"), "GET", null});
-        if (!cid.isEmpty()) {
-            endpoints.add(new String[]{"getCarData",
-                    withToken(BASE + "/appserver/api/index/getCarData?carId=" + enc(cid) +
-                            "&loading=false&ErrorAutoProjectile=false&token=TOKEN"), "POST", ""});
-            endpoints.add(new String[]{"securityKey",
-                    withToken(BASE + "/app2/api/v2/security/key?carId=" + enc(cid) +
-                            "&moblie=&token=TOKEN"), "GET", null});
-            endpoints.add(new String[]{"getControlInfo", BASE + "/api/car/getControlInfo",
-                    "POST", form(new JSONObject().put("token", tk).put("carId", cid).put("isNev", "0"))});
-        }
-        java.util.regex.Pattern macPat = java.util.regex.Pattern.compile(
-                "(?:[0-9A-Fa-f]{2}[:\\-]){5}[0-9A-Fa-f]{2}");
-        java.util.regex.Pattern keyPat = java.util.regex.Pattern.compile(
-                "mac|ble|bluetooth|btaddr|rfaddr|btmac|addr", java.util.regex.Pattern.CASE_INSENSITIVE);
-        java.util.Set<String> macs = new java.util.LinkedHashSet<>();
-        for (String[] ep : endpoints) {
-            try {
-                JSONObject r = request(ep[1], ep[2], ep[3]);
-                collectBleHits(r, ep[0], "", keyPat, macPat, hits, macs, 0);
-                java.util.List<String> topKeys = new java.util.ArrayList<>();
-                Iterator<String> kit = r.keys();
-                while (kit.hasNext()) topKeys.add(kit.next());
-                SxLog.i(TAG, "cloudBleProbe " + ep[0] + " code=" + r.opt("code") +
-                        " status=" + r.opt("status_code") + " topKeys=" + topKeys);
-            } catch (Throwable t) {
-                errors.put(ep[0] + ": " + t.getClass().getSimpleName());
-                SxLog.i(TAG, "cloudBleProbe " + ep[0] + " failed " + t.getClass().getSimpleName());
-            }
-        }
-        try {
-            JSONArray ma = new JSONArray();
-            for (String m : macs) ma.put(m);
-            out.put("ok", true).put("macs", ma).put("hits", hits).put("errors", errors);
-            SxLog.i(TAG, "云端 MAC 探测结束：命中 " + hits.length() + " 项，候选 MAC " + ma);
-        } catch (Throwable t) {
-            SxLog.e(TAG, "cloudBleProbe result", t);
-        }
-        return out;
-    }
-
-    private static void collectBleHits(Object node, String ep, String path,
-                                       java.util.regex.Pattern keyPat,
-                                       java.util.regex.Pattern macPat,
-                                       JSONArray hits, java.util.Set<String> macs, int depth) {
-        if (node == null || depth > 12) return;
-        if (node instanceof JSONObject) {
-            JSONObject o = (JSONObject) node;
-            Iterator<String> it = o.keys();
-            while (it.hasNext()) {
-                String k = it.next();
-                if (k == null || k.toLowerCase(java.util.Locale.ROOT).contains("token")
-                        || k.toLowerCase(java.util.Locale.ROOT).contains("secret")) continue;
-                String p = path.isEmpty() ? k : path + "." + k;
-                Object v = o.opt(k);
-                if (v instanceof String && ((String) v).trim().startsWith("{")) {
-                    try { v = new JSONObject((String) v); } catch (Throwable ignore) { SxLog.quiet("ApiBridge", ignore); }
-                } else if (v instanceof String && ((String) v).trim().startsWith("[")) {
-                    try { v = new JSONArray((String) v); } catch (Throwable ignore) { SxLog.quiet("ApiBridge", ignore); }
-                }
-                recordBleHit(ep, p, v, keyPat, macPat, hits, macs);
-                collectBleHits(v, ep, p, keyPat, macPat, hits, macs, depth + 1);
-            }
-        } else if (node instanceof JSONArray) {
-            JSONArray a = (JSONArray) node;
-            for (int i = 0; i < a.length() && i < 40; i++) {
-                collectBleHits(a.opt(i), ep, path + "[" + i + "]", keyPat, macPat, hits, macs, depth + 1);
-            }
-        }
-    }
-
-    private static void recordBleHit(String ep, String path, Object v,
-                                     java.util.regex.Pattern keyPat,
-                                     java.util.regex.Pattern macPat,
-                                     JSONArray hits, java.util.Set<String> macs) {
-        if (v == null || v instanceof JSONObject || v instanceof JSONArray) return;
-        String s = String.valueOf(v);
-        String key = path.substring(path.lastIndexOf('.') + 1);
-        java.util.regex.Matcher mm = macPat.matcher(s);
-        boolean hasMac = mm.find();
-        if (hasMac) {
-            do {
-                String mac = mm.group().replace('-', ':').toUpperCase(java.util.Locale.ROOT);
-                macs.add(mac);
-            } while (mm.find());
-        }
-        boolean keyHit = keyPat.matcher(key).find();
-        if (!hasMac && !keyHit) return;
-        String safe = s.length() > 160 ? s.substring(0, 160) + "..." : s;
-        if (s.length() > 80 && !hasMac) safe = "<len=" + s.length() + ">";
-        try {
-            hits.put(new JSONObject().put("api", ep).put("path", path).put("value", safe));
-        } catch (Throwable ignore) { SxLog.quiet("ApiBridge", ignore); }
     }
 }
 

@@ -275,12 +275,10 @@ public final class BleEngine {
     }
 
     /**
-     * 建链 + 双向认证。优先级（不写死任何地址，既保证"已学地址秒连"，也保证换车/分享后自动重新识别）：
-     *  1) 调用方指定地址（近车服务扫描命中 / 手动绑定）→ 直接连该地址；
-     *  2) 已记住的车辆地址池（最近验证通过的在最前）→ 直接连，不等扫描，干脆利落；
-     *  3) 无过滤扫描 + 车机服务 UUID 过滤扫描 → rankVehicles 打分 → 依次尝试前 2 台；
-     *  4) 广播无特征时探测信号最强的 1~2 台（SELECT AID 校验后才入池）；
-     *  5) 本机系统蓝牙已配对列表中的车机候选（读取系统缓存，非硬编码）。
+     * 建链 + 双向认证。优先级（不写死任何地址）：
+     *  1) 调用方指定地址（近车服务扫描命中 / 已绑定地址）→ 直接连该地址；
+     *  2) 已绑定/已记住的车辆地址 → 直接连，不等扫描，干脆利落；
+     * 不做任何自动发现：车机待机时广播的是随机地址、扫到也连不上，地址只能由用户填写绑定。
      * 只有 SELECT AID 拿到 SGA（车机协议应答）才把地址写入地址池，认证偶发失败不会抹掉可用地址。
      */
     public synchronized boolean connect(DigitalKeyMaterial m, long deadline) {
@@ -312,13 +310,13 @@ public final class BleEngine {
             return failConnect(lastAttemptError.isEmpty() ? "连接车辆失败" : lastAttemptError);
         }
 
-        // 2) 已记住地址池：直接连，不等待扫描
+        // 2) 已绑定/已记住的地址：直接连，不做任何扫描发现
         java.util.List<String> learned = BleScanner.knownMacs(ctx);
         java.util.Set<String> tried = new java.util.HashSet<>();
         for (int i = 0; i < Math.min(2, learned.size()); i++) {
             String mac = learned.get(i);
             tried.add(mac);
-            // 车机对已授权设备可能只发定向广播，普通扫描捕获不到；按已学地址连续重试
+            // 车机对已授权设备可能只发定向广播，普通扫描捕获不到；按已绑地址连续重试
             // 等待其可连接窗口（不交给系统托管，仍由 App 主动直连完成 9000 双向认证）。
             for (int retry = 0; retry < 3; retry++) {
                 long remain0 = deadline - System.currentTimeMillis();
@@ -334,112 +332,8 @@ public final class BleEngine {
             if (System.currentTimeMillis() >= deadline) break;
         }
 
-        // 2b) 云端车辆档案中若带 BLE MAC 字段，自动提取为候选并直连验证（无字段则跳过）
-        try {
-            String carsJson = ctx.getSharedPreferences("carctrl", Context.MODE_PRIVATE)
-                    .getString("cars", "");
-            if (carsJson != null && !carsJson.isEmpty()) {
-                for (String cMac : BleScanner.importMacsFromJson(ctx, new org.json.JSONObject(carsJson))) {
-                    long rc = deadline - System.currentTimeMillis();
-                    if (rc < 4500L) break;
-                    if (!tried.add(cMac)) continue;
-                    log("云端车辆档案候选 " + SxLog.mac(cMac));
-                    long cb = Math.min(5000L, rc - 2800L);
-                    if (cb < 1200L) break;
-                    if (attemptConnect(m, cMac, deadline, cb)) return connectSuccess(cMac);
-                }
-            }
-        } catch (Throwable ignored) { SxLog.quiet("BleEngine", ignored); }
-
-        // 2c) 系统蓝牙已配对车机候选：来自 Android 系统配对表（非硬编码，与本应用的
-        // DeviceAddress 过滤来源一致），优先直连验证，保证「干脆利落」且不受 MIUI 扫描限制。
-        java.util.List<BleScanner.Hit> pairedCandidates = BleScanner.systemCandidates(ctx);
-        for (BleScanner.Hit hit : pairedCandidates) {
-            long remainP = deadline - System.currentTimeMillis();
-            if (remainP < 4500L) break;
-            String mac = hit.address.toUpperCase(java.util.Locale.ROOT);
-            if (!tried.add(mac)) continue;
-            log("系统已配对车机直连 " + SxLog.mac(mac));
-            long pb = Math.min(CONNECT_FIRST_ATTEMPT_MS, remainP - 2500L);
-            if (pb < 1200L) break;
-            if (attemptConnect(m, mac, deadline, pb)) return connectSuccess(mac);
-            // 车机广播/可连接窗口可能是间歇的：首次 status=62 时隔 1 秒再直连一次同一地址
-            long remainP2 = deadline - System.currentTimeMillis();
-            if (remainP2 >= 5000L) {
-                sleepQuiet(900);
-                long pb2 = Math.min(5000L, remainP2 - 2500L);
-                if (pb2 >= 1200L && attemptConnect(m, mac, deadline, pb2)) return connectSuccess(mac);
-            }
-        }
-
-        // 3) 自动发现车辆（同一链路硬件过滤通道 + 无过滤全占空比扫描）：
-        // 过滤扫描带车机服务 UUID 与 OUI 掩码按车机前缀匹配，绕开 MIUI 灭屏/后台对无过滤扫描的限制。
-        java.util.List<BleScanner.Hit> allHits = new java.util.ArrayList<>();
-        java.util.List<BleScanner.Hit> ranked = new java.util.ArrayList<>();
-        long remain = deadline - System.currentTimeMillis();
-        if (remain > 2600L) {
-            long eachMs = Math.min(2500L, (remain - 1500L) / 2);
-            if (eachMs >= 600L) {
-                allHits = BleScanner.discoverVehicles(ctx, eachMs, this::log);
-                ranked = BleScanner.rankVehicles(ctx, allHits);
-                log("自动发现 " + allHits.size() + " 个设备，其中车机候选 " + ranked.size() + " 个");
-                if (!allHits.isEmpty()) log("扫描明细 " + BleScanner.describeHits(allHits));
-            }
-        }
-        if (ranked.isEmpty()) {
-            log("未识别到车机广播（附近扫描到 " + allHits.size() + " 个 BLE 设备）");
-        }
-        int tries = 0;
-        for (BleScanner.Hit hit : ranked) {
-            if (tries >= 2) break;
-            String mac = hit.address.toUpperCase(java.util.Locale.ROOT);
-            if (!tried.add(mac)) continue;
-            long remain2 = deadline - System.currentTimeMillis();
-            if (remain2 < 3200L) break;
-            log("扫描发现车辆 " + SxLog.mac(mac)
-                    + " RSSI=" + hit.rssi + " " + BleScanner.describe(BleScanner.distanceMeters(hit.rssi)));
-            updateRssi(hit.rssi);
-            if (attemptConnect(m, mac, deadline, remain2)) return connectSuccess(mac);
-            tries++;
-            if (System.currentTimeMillis() >= deadline) break;
-        }
-
-        // 3b) 广播不带可识别特征、或只带「未解析占位地址」时的兜底：
-        // 只探测未解析占位地址以外的、信号达标的设备；门槛 -90 覆盖车在几米外的弱信号，
-        // 未解析地址(01:00:00:xx)不消耗建链预算。仅 SELECT AID 返回 SGA 才认作车机。
-        if (!allHits.isEmpty()) {
-            java.util.List<BleScanner.Hit> probes = new java.util.ArrayList<>();
-            for (BleScanner.Hit h : allHits) {
-                if (h == null || h.address == null) continue;
-                if (BleScanner.isUnresolvedAddress(h.address)) continue;
-                if (h.rssi == 0 || h.rssi < -90) continue;
-                if (tried.contains(h.address.toUpperCase(java.util.Locale.ROOT))) continue;
-                probes.add(h);
-            }
-            probes.sort((a, b) -> Integer.compare(b.rssi, a.rssi));
-            int probed = 0;
-            for (BleScanner.Hit hit : probes) {
-                if (probed >= 3) break;
-                long remain3 = deadline - System.currentTimeMillis();
-                if (remain3 < 3000L) break;
-                String mac = hit.address.toUpperCase(java.util.Locale.ROOT);
-                if (!tried.add(mac)) continue;
-                log("探测附近设备 " + mac + " RSSI=" + hit.rssi);
-                long pb = Math.min(CONNECT_RETRY_ATTEMPT_MS, remain3 - 1500L);
-                if (pb < 1200L) break;
-                if (attemptConnect(m, mac, deadline, pb)) return connectSuccess(mac);
-                probed++;
-                if (System.currentTimeMillis() >= deadline) break;
-            }
-        }
-        // 能扫到车机广播却连不上：说明广播地址是未解析的可解析私有地址，真实地址拿不到
-        boolean sawAdvert = BleScanner.lastAdvertRssi() != 0
-                && System.currentTimeMillis() - BleScanner.lastAdvertAt() < 15000L;
         return failConnect(lastAttemptError.isEmpty()
-                ? (sawAdvert
-                    ? "扫到车机广播（" + BleScanner.lastAdvertName() + " RSSI=" + BleScanner.lastAdvertRssi()
-                      + "），但其广播地址未解析、不可连接：请在「车机蓝牙地址」里绑定一次真实地址，之后按该地址直连"
-                    : "附近没搜到车机：车机熄火休眠后会停发广播，点「车机蓝牙地址」可自动搜索或手动绑一次真实地址")
+                ? "未绑定车机蓝牙地址：请到「控车 → 车机蓝牙地址」填写车机的真实蓝牙地址后重试"
                 : lastAttemptError);
     }
 

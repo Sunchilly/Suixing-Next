@@ -43,7 +43,7 @@ class ControlViewModel : ViewModel() {
             var text = jstr(st, "permissionMsg", "msg", "message")
                 .ifEmpty { if (on) "数字钥匙已安装，可直接蓝牙控车" else "未开通，点右侧向云端申请" }
             var mac = jstr(st, "vehicleMac")
-            if (mac.isEmpty()) mac = jstr(CarApi.blePairedDevices(app), "bound")
+            if (mac.isEmpty()) mac = jstr(st, "bound")
             _state.value = ControlUiState(
                 bleOn = on,
                 bleText = text,

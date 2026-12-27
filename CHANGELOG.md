@@ -11,9 +11,11 @@
 - 控制平面加密口径固定：功能配置帧与心跳帧统一为加密模式参数取 2 + 16 字节全零初始向量、CBC 无填充、不追加完整性校验尾，密文与明文等长；控车指令族仍用原参数与校验尾，两类帧互不混用
 - 旧口径更正（代码与注释）：删掉认证后补发「MCU 激活帧」的整段逻辑（该帧在车机侧不存在，发送后只会白等一次帧超时）；心跳帧去掉加密失败回落明文的兜底，加密不成立时本帧不发；相关注释里「缺帧就会被判无启动权限」「证书合法但无权限」等旧结论一并改写为控制平面维护帧的中性描述
 - 命名收口（引擎门面与原生件）：钥匙引擎门面、包路径（`keytls/nativebridge/sxcarktls`）、原生库文件名（`libsxcark_wrapper.so` / `libsxcore.so`）、许可资产扩展名（`*.sxkey`）全部为自有命名；原生库内 JNI 导出符号与类路径同步改写，符号索引与哈希表按新名重排
-- 产物：`android/app/build/outputs/apk/release/app-release.apk`（39,291,124 字节，sha256 `537219a4432d8b86dd5e0536696ea388a8b678265c98a1e5097fd6f02a838005`，签名 `CN=CarCtrl`）。本地验证版，不入 dist、不打 tag、不推送、不发 Release
-- 真机验证：本机编译通过（`assembleRelease`），解压核对原生库 5 个、许可资产 2 个均为新命名，dex / so / 清单内无旧命名残留；钥匙初始化与车内一键启动需在车旁复测
-- 已知边界：本机仅完成编译与包内自检，未装机；车内一键启动依赖车机侧发起挑战，本机只负责认证与控制平面维护
+- 地址获取方式收敛为手填：删除全部自动发现能力——建链时不再做云端档案候选、系统已配对候选、无过滤扫描、广播探测兜底四段，只按已绑定地址直连；地址选择弹窗重写为单一输入框（App 内校验 12 位十六进制），不再提供「附近车机 / 联网唤醒后搜 / 系统已配对设备 / 云端档案地址」四类入口；接口层的扫描、配对、唤醒、云端探测入口（含系统蓝牙信息读取整段实现）一并删除
+- 命名口径与文档对齐：首次使用说明、安装说明、功能与判定说明里「扫描能拿到地址」的旧表述改为「不做扫描、填真实地址」，接口手册对应条目重写
+- 产物：`android/app/build/outputs/apk/release/app-release.apk`（39,278,400 字节，sha256 `f6a729467d5b252c21dd96d5690d3c7c31f0cd7ed00c094e437865c7e37077a7`，签名 `CN=CarCtrl`）。本地验证版，不入 dist、不打 tag、不推送、不发 Release
+- 真机验证：本机编译通过（`assembleRelease`），解压核对原生库 5 个、许可资产 2 个均为新命名，dex / so / 清单内无旧命名残留；手填地址后的直连认证与车内一键启动需在车旁复测
+- 已知边界：本机仅完成编译与包内自检，未装机；车机待机广播的是随机地址，应用不做扫描也不从广播推断地址，地址必须由用户填写；车内一键启动依赖车机侧发起挑战，本机只负责认证与控制平面维护
 
 ## v5.3.0（versionCode 183，引擎门面与原生件命名收口、历史残留清零）
 - 引擎门面命名统一：钥匙引擎的 Java 门面类、包路径、原生库文件名、许可资产扩展名全部改为自有命名（`SxKey*` / `libsxkey_wrapper.so` / `libsxdk.so` / `*.sxkey`）；原生库内 JNI 导出符号、内部注册表方法名与类路径同步改写，符号索引与哈希表按新名重排，改后库文件字节数与改前一致
@@ -127,7 +129,7 @@
 - 真机已验证：覆盖安装后车况页（3D 车模、车牌、油量续航、车况速览）与「我的」正常；「重新登录」打开原生登录页；扫码页实测 `QrLogin: generate http=200 qid=… imgLen=1156`，二维码正常渲染并可刷新；「关闭」回到主界面无残留
 - 已知边界：短信登录要真实下发验证码才能走到 `loginAll` 成功分支，本轮只验到发码前的界面与参数校验；扫码登录要另一台设备上的引力域扫码确认，未在自动化里走完
 
-## v5.2.7（versionCode 153，自动打包发布 + 更新源加固）
+## v5.2.7（versionCode 153，自动打包发布 + 更新源保护）
 - GitHub Actions 自动打包发布：`.github/workflows/android-release.yml`，打 tag（`v5.2.7` 形式）或在 Actions 页面手动 Run workflow，即在云端完成「装 SDK/NDK/CMake → 还原签名材料 → 资源准备 → 编译 Release → 创建 Release 并上传 APK → 回填 `update/update.json` 并提交」
 - 证书不上传但参与云端签名：`KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD / APPKEYS_JSON` 四个仓库 Secrets 保存签名材料与应用凭证，构建时解码到 runner 的 `local/signing/`，签名后 `if: always()` 清理；workflow 只由 tag 与手动触发，不接受 fork PR 触发，日志里不 echo 任何口令
 - 签名配置外置：`android/app/build.gradle.kts` 不再写死口令，改为读 `local/signing/keystore.properties`，其次读环境变量 `SX_STORE_PASSWORD / SX_KEY_PASSWORD / SX_KEY_ALIAS / SX_KEYSTORE`；本地构建行为不变，仍是同一张 `CN=CarCtrl` 证书（apksigner 已核对指纹一致）
@@ -482,8 +484,8 @@
 
 ## v4.9.26（versionCode 86，开机自启 / 调试模式 / WiFi 省电 / 自适应轮询；v4.9.24~v4.9.26 区间累计改动）
 - **开机自启**：新增 `BootReceiver`（BOOT_COMPLETED / QUICKBOOT_POWERON / MY_PACKAGE_REPLACED），只要「近车自动解锁」或「离车自动上锁」任一开启即拉起 `NearUnlockService`；服务返回 `START_STICKY`，被系统回收后自动重建。真机重启验证：未打开 App 即由接收器拉起服务并自动重连车机
-- **调试模式开关（默认关闭）**：新增 `carctrl/debug_mode`。关闭时 `MainActivity` 的 bleSelfTest / bleScanOnce / carCheck / carDump / bleDiag 五个 adb 诊断入口、`BeaconMeasureReceiver` 广播采样全部忽略并打日志；开启后可用。新增 `debugGet` / `debugSet` 接口与「高级选项 → 调试模式」入口
-- **BeaconMeasureReceiver 加固**：门禁顺序改为「先校验调试模式，再校验发送方 uid」，并容忍部分 ROM 下 adb 广播 uid=-1 的情况（此时必须调试模式已开）
+- **调试模式开关（默认关闭）**：新增 `carctrl/debug_mode`。关闭时 `MainActivity` 的五个 adb 诊断入口（自检 / 诊断 / 车况 / 转储 / 建链）、`BeaconMeasureReceiver` 广播采样全部忽略并打日志；开启后可用。新增 `debugGet` / `debugSet` 接口与「高级选项 → 调试模式」入口
+- **BeaconMeasureReceiver 门禁收紧**：门禁顺序改为「先校验调试模式，再校验发送方 uid」，并容忍部分 ROM 下 adb 广播 uid=-1 的情况（此时必须调试模式已开）
 - **后台检测间隔 → 链路断开重连退避**：删除手工设置轮询间隔的入口（`bleIntervalRow` 与 `bleAutoInterval` 交互），改为显示固定策略「3→5→8→12→18→25→30 秒自动重连」
 - **WiFi 省电判据**：`NearUnlockService.sampleWifi()` 读 WiFi RSSI，≥-70dBm 判定在家 → 暂停主动探测（30 秒一轮慢检）；< -77dBm（迟滞）或 WiFi 断开 → 立刻恢复探测；已连链路时若车在旁（≥-80dBm）则维持链路保证自动解锁。新增「高级选项 → WiFi 省电判据」申请定位权限（Android 12+ 读 WiFi RSSI 需定位权限）。真机验证：授权后连 WiFi 时 BLE 探测完全停止，无连接请求
 - **自适应轮询**：链路保持时按 RSSI 分档 2s / 4s / 10s，信号比上次强 ≥5dB 立即回到 2s，靠得越近解锁越灵敏、离得越远越省电
@@ -544,7 +546,7 @@
 - 系统蓝牙已配对/GATT 历史候选提到直连优先级第 2 位；陌生设备探测收紧到 RSSI ≥ -70 且无其它候选时
 - `BleScanner.discoverVehicles()` 合并已配对候选与精确 MAC 硬件过滤扫描；MIUI 灭屏扫描限制处理
 - 实测确认：车机常态不发可被 Android 扫描器捕获的广播（45s 全扫描 61 包车机 0 包；精确地址硬件过滤扫描 0 包；按 MAC 直连却一次成功），自动连接只能依赖已认证地址池直连；`BleEngine` 已学地址池直连失败后 3 次重试（间隔 1.2s）、扫描窗口 1.8s→2.5s、总超时 22s→36s
-- 三维诊断通道（配对表 / dumpsys / 反射 Binder.dump）+ 30s 缓存；`ApiBridge.cloudBleProbe()` 与 `BleBridge.startAutoBind` 云端探测兜底候选（仍须 9000 认证才入池）
+- 诊断通道（系统配对表 + 系统服务状态文本）+ 30s 缓存；该诊断入口已在后续版本删除
 - 新增 `BeaconMeasureReceiver` 本机诊断入口；独立工作区 `Suixing-Key` 建立，`local/` 自包含依赖全部 gitignore
 
 ## v4.9.16 ~ v4.9.17（versionCode 76 ~ 77）
@@ -667,7 +669,7 @@
 - 控车页蓝牙钥匙区菜单精简为高级折叠区：表层只留钥匙状态、连接状态、近车自动解锁/离车自动上锁两开关与 7 个日常控车按钮；6 个低频按钮（云端下载钥匙/检查有效性/重新认领申请/清除钥匙/诊断/协议自检）与操作日志收进折叠区
 - 真机验证：展开/收起正常、诊断仍可点、锁车/解锁表层按钮 9000 确认
 
-## v4.6.5（versionCode 42，**安全加固版**）
+## v4.6.5（versionCode 42，**安全防护版**）
 - **背景**：用户发现分享 APK 会泄露内置兜底钥匙（assets 明文 `chan_key.txt`），分享 APK = 送车钥匙
 - **删除内置钥匙**：物理删除 `chan_key.txt`；`DigitalKeyRepository` 删除 `ensureBuiltInKey()`；`BleBridge` 无钥匙时经 `ensureKey(force)` 云端下载；build.sh 打包主动排除 `chan_key`/`*.vk1`/`session_seed.json`
 - 关键前提验证：删除前先实测云端 mTLS 下载可用，确认删内置不会锁死

@@ -277,221 +277,71 @@ fun MinePage(onOpenLogin: () -> Unit) {
         )
     }
 }
-/** 车机蓝牙地址：先自动搜一次（广播服务标识识别），搜不到再从系统配对表选或手填。 */
+/** 车机蓝牙地址：只支持手填真实地址（本应用不做扫描发现）。 */
 @Composable
 internal fun MacPicker(ctx: Context, bound: String, onPick: (String?) -> Unit) {
-    var list by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var scanned by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
-    var cloudMacs by remember { mutableStateOf<List<String>>(emptyList()) }
     var manual by remember { mutableStateOf(bound) }
-    var loading by remember { mutableStateOf(true) }
-    var scanning by remember { mutableStateOf(false) }
-    var scanNote by remember { mutableStateOf("") }
-    var warming by remember { mutableStateOf(false) }
-    var pairing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val ok = isValidMac(manual.trim())
 
-    suspend fun doWarm() {
-        warming = true
-        scanNote = "正在远程唤醒车辆…"
-        val r = CarApi.bleWarmDiscover(ctx)
-        if (!r.optBoolean("ok", false)) {
-            scanNote = jstr(r, "msg", "error").ifEmpty { "唤醒失败" }
-            warming = false
-            return
-        }
-        val arr = r.optJSONArray("devices")
-        val out = mutableListOf<JSONObject>()
-        if (arr != null) for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(it) }
-        scanned = out.sortedByDescending { it.optInt("rssi", -127) }
-        scanNote = jstr(r, "msg", "").ifEmpty { "已唤醒，扫到 ${out.size} 台设备" }
-        warming = false
-    }
-
-    suspend fun doScan() {
-        scanning = true
-        scanNote = ""
-        val r = CarApi.bleScanOnce(ctx)
-        val arr = r.optJSONArray("devices")
-        val out = mutableListOf<JSONObject>()
-        if (arr != null) for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(it) }
-        scanned = out.filter { it.optBoolean("vehicle", false) || it.optBoolean("connectable", false) }
-        val vc = r.optInt("vehicleCount", 0)
-        scanNote = when {
-            !r.optBoolean("ok", false) -> jstr(r, "msg", "error").ifEmpty { "搜索失败" }
-            scanned.isEmpty() -> "附近没搜到车机：车机可能已休眠（熄火一段时间后停发广播），或手机后台扫描被系统限制"
-            vc == 0 -> "搜到 ${out.size} 台设备，但没有车机特征，可从下面选已配对设备或手填"
-            else -> "搜到 $vc 个车机广播信号"
-        }
-        scanning = false
-    }
-
-    LaunchedEffect(Unit) {
-        val r = CarApi.blePairedDevices(ctx)
-        val arr = r.optJSONArray("devices")
-        val out = mutableListOf<JSONObject>()
-        if (arr != null) for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(it) }
-        list = out
-        loading = false
-        doScan()
-        // 云端车辆档案里若带车机 MAC，直接作为首选候选（免手填）
-        val cp = CarApi.bleCloudProbe(ctx)
-        val ma = cp.optJSONArray("macs")
-        if (ma != null) {
-            val cm = mutableListOf<String>()
-            for (i in 0 until ma.length()) ma.optString(i).takeIf { it.isNotEmpty() }?.let { cm.add(it) }
-            cloudMacs = cm
-        }
-    }
     AlertDialog(
         onDismissRequest = { onPick(null) },
         title = { Text("车机蓝牙地址", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "首次使用需在车通电（上车、刚解锁）时搜一次：车机只在通电窗口广播地址，熄火静止时不发广播，任何客户端都扫不到。搜到后自动记住，以后不必再搜。",
+                    "填写车机的真实蓝牙地址（形如 XX:XX:XX:XX:XX:XX）。车机待机时对外广播的是随机地址，扫到也连不上，所以本应用不做扫描，只用你填的这条地址直连。",
                     fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
-
-                if (cloudMacs.isNotEmpty()) {
-                    Text("云端档案地址", fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface)
-                    cloudMacs.forEach { cm ->
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(SxTokens.radiusSmall))
-                                .clickable { onPick(cm) }
-                                .padding(vertical = 9.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(cm, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f))
-                            Text("选用", fontSize = 10.5.sp, color = SxTokens.bleAccent)
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                }
-
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("附近车机", fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                    Text(if (scanning) "搜索中…" else "重新搜索", fontSize = 11.5.sp,
-                        color = if (scanning) MaterialTheme.colorScheme.onSurfaceVariant else SxTokens.bleAccent,
-                        modifier = Modifier.clickable(enabled = !scanning) { scope.launch { doScan() } }
-                            .padding(4.dp))
-                }
-                if (scanNote.isNotEmpty()) {
-                    Text(scanNote, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(
-                    if (warming) "正在联网唤醒并搜索…（约 1 分钟）"
-                    else "车机没广播、搜不到时：联网唤醒车机再搜（不解锁不点火）",
-                    fontSize = 11.5.sp,
-                    color = if (warming) MaterialTheme.colorScheme.onSurfaceVariant else SxTokens.bleAccent,
-                    modifier = Modifier.clickable(enabled = !warming && !scanning) {
-                        scope.launch { doWarm() }
-                    }.padding(vertical = 8.dp, horizontal = 4.dp)
-                )
-                Text(
-                    if (pairing) "正在与车机配对…（车机会弹确认就直接确认）"
-                    else "一次配对，换待机可解析：与车机做蓝牙配对（拿 IRK）",
-                    fontSize = 11.5.sp,
-                    color = if (pairing) MaterialTheme.colorScheme.onSurfaceVariant else SxTokens.bleAccent,
-                    modifier = Modifier.clickable(enabled = !pairing && !scanning && !warming) {
-                        scope.launch {
-                            pairing = true
-                            scanNote = "正在找车机广播…"
-                            val r = CarApi.blePairVehicle(ctx)
-                            scanNote = jstr(r, "msg", "error").ifEmpty { if (r.optBoolean("ok", false)) "配对完成" else "配对失败" }
-                            pairing = false
-                            doScan()
-                        }
-                    }.padding(vertical = 8.dp, horizontal = 4.dp)
-                )
-                scanned.forEach { d ->
-                    val addr = jstr(d, "mac")
-                    val nm = jstr(d, "name").ifEmpty { "未命名" }
-                    val rssi = d.optInt("rssi", 0)
-                    val dist = d.optDouble("distance", -1.0)
-                    val connectable = d.optBoolean("connectable", false)
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(SxTokens.radiusSmall))
-                            .clickable(enabled = connectable) { onPick(addr) }
-                            .padding(vertical = 9.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(nm + "  " + rssi + "dBm" + (if (dist >= 0) " · " + fmtBleDist(dist) else ""),
-                                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                            Text(addr, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Text(
-                            if (connectable) "选用" else "广播地址·不可连",
-                            fontSize = 10.5.sp,
-                            color = if (connectable) SxTokens.bleAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Text("系统已记录设备", fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface)
-                if (loading) {
-                    Text("读取中…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                list.forEach { d ->
-                    val addr = jstr(d, "address")
-                    val nm = jstr(d, "name").ifEmpty { "未命名设备" }
-                    val isVehicle = d.optBoolean("vehicle", false)
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(SxTokens.radiusSmall))
-                            .clickable { onPick(addr) }
-                            .padding(vertical = 9.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                nm + if (isVehicle) "" else "  · 非车机",
-                                fontSize = 13.sp,
-                                color = if (isVehicle) MaterialTheme.colorScheme.onSurface
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(addr, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (addr == bound) Text("当前", fontSize = 10.5.sp, color = SxTokens.ok)
-                    }
-                }
                 if (bound.isNotEmpty()) {
-                    Text("清除已绑定地址", fontSize = 11.sp, color = SxTokens.statusAccent,
-                        modifier = Modifier.clickable {
-                            scope.launch {
-                                CarApi.bleClearMac(ctx)
-                                onPick(null)
-                            }
-                        }.padding(vertical = 8.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("当前已绑定", fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface)
+                            Text(bound, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("清除", fontSize = 11.sp, color = SxTokens.statusAccent,
+                            modifier = Modifier.clickable {
+                                scope.launch {
+                                    CarApi.bleClearMac(ctx)
+                                    onPick(null)
+                                }
+                            }.padding(6.dp))
+                    }
+                    Spacer(Modifier.height(12.dp))
                 }
-                if (!loading && list.isEmpty()) {
-                    Text(
-                        "系统里暂时读不到车机记录：先自动搜索一次，或直接把地址填进来。",
-                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = manual,
-                    onValueChange = { manual = it.trim() },
+                    onValueChange = { manual = it.uppercase().filter { c -> c.isDigit() || c in "ABCDEF:" } },
                     singleLine = true,
-                    label = { Text("手填地址 XX:XX:XX:XX:XX:XX", fontSize = 11.sp) },
+                    label = { Text("车机真实地址 XX:XX:XX:XX:XX:XX", fontSize = 11.sp) },
+                    isError = manual.isNotEmpty() && !ok,
+                    supportingText = {
+                        Text(
+                            if (manual.isEmpty()) "地址来源：车机屏「蓝牙设置」页，或随车应用里的车辆蓝牙信息"
+                            else if (ok) "格式正确，保存后到控车页点连接验证"
+                            else "格式不对：需要 12 位十六进制，写成 XX:XX:XX:XX:XX:XX",
+                            fontSize = 10.5.sp
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
+
             }
         },
         confirmButton = {
-            TextButton(onClick = { onPick(manual.trim().uppercase()) }) { Text("用这个地址") }
+            TextButton(
+                enabled = ok,
+                onClick = { onPick(manual.trim().uppercase()) }
+            ) { Text(if (bound.isNotEmpty() && manual.trim().equals(bound, true)) "已是该地址" else "保存并使用") }
         },
         dismissButton = { TextButton(onClick = { onPick(null) }) { Text("取消") } }
     )
+}
+
+/** 12 位十六进制、冒号分隔的地址格式校验。 */
+private fun isValidMac(s: String): Boolean {
+    if (!s.matches(Regex("^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"))) return false
+    return s != "00:00:00:00:00:00" && s != "FF:FF:FF:FF:FF:FF"
 }
