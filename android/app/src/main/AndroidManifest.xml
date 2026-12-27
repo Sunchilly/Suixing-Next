@@ -42,15 +42,6 @@
             </intent-filter>
         </activity>
 
-        <!-- 本机广播周期诊断入口：仅由 shell/root 通过 adb 触发，接收端二次校验 callingUid -->
-        <receiver
-            android:name=".ble.BeaconMeasureReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="com.changan.carctrl.MEASURE_BEACON" />
-            </intent-filter>
-        </receiver>
-
         <receiver
             android:name=".ble.BootReceiver"
             android:exported="true">
@@ -62,14 +53,19 @@
         </receiver>
 
         <service
-            android:name=".engine.cywall.CyWallProbeService"
-            android:process=":cywallprobe"
+            android:name=".engine.sxkey.SxKeyProbeService"
+            android:process=":engine"
             android:exported="false" />
 
         <service
             android:name=".ble.NearUnlockService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+
+        <!-- 后台定向扫描：把已知车机地址交给系统，回调由系统持有，进程被清理也能被拉起 -->
+        <service
+            android:name=".ble.NearbyScanService"
+            android:exported="false" />
 
         <service
             android:name=".ble.v2.V2PresenceService"
@@ -142,15 +138,6 @@
             <meta-data
                 android:name="miui.appwidget.category"
                 android:value="2" />
-        </receiver>
-
-        <!-- 调试用：触发功能设置帧变体探测（仅测试版保留，不控车、不改钥匙） -->
-        <receiver
-            android:name=".ble.SettingProbeReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="com.changan.carctrl.PROBE_SETTING" />
-            </intent-filter>
         </receiver>
 
         <!-- 应用内更新的安装包共享：只暴露 cacheDir/updates，仅授临时读权限 -->

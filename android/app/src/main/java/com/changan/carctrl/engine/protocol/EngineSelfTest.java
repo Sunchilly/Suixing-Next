@@ -12,7 +12,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * 纯 Java 协议引擎 vs libdkcore.so 原生实现的逐字节比对。
+ * 纯 Java 协议引擎 vs libsxdk.so 原生实现的逐字节比对。
  * 覆盖：crc16 / opCode / hexEncode / 全部 frame* / plain* / heartbeat / controlIv /
  *       u2fTriggerTlv / extractSga / pad / buildEngine / buildCsrBody / wrapCsr。
  * 帧函数带全局 seq（初始 0x21），每个用例两端都先 resetSeq()。
@@ -393,7 +393,7 @@ public final class EngineSelfTest {
             c.bytes("buildEngine", a[0] + "+" + a[1], n, PlainCodec.buildEngine(x, y));
         }
 
-        // heartbeat16 / mcuActivate16：时间相关，结构 + 时间窗校验
+        // heartbeat16 / mcuActivate16：时间相关，只做结构与时间窗对照（mcuActivate16 业务链路已不使用）
         long before = System.currentTimeMillis();
         Object nH = c.nativeCall("heartbeat16", new Class[]{int.class, int.class, int.class}, 1, 2, 3);
         long after = System.currentTimeMillis();

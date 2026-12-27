@@ -287,7 +287,26 @@ internal fun MacPicker(ctx: Context, bound: String, onPick: (String?) -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var scanning by remember { mutableStateOf(false) }
     var scanNote by remember { mutableStateOf("") }
+    var warming by remember { mutableStateOf(false) }
+    var pairing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    suspend fun doWarm() {
+        warming = true
+        scanNote = "正在远程唤醒车辆…"
+        val r = CarApi.bleWarmDiscover(ctx)
+        if (!r.optBoolean("ok", false)) {
+            scanNote = jstr(r, "msg", "error").ifEmpty { "唤醒失败" }
+            warming = false
+            return
+        }
+        val arr = r.optJSONArray("devices")
+        val out = mutableListOf<JSONObject>()
+        if (arr != null) for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(it) }
+        scanned = out.sortedByDescending { it.optInt("rssi", -127) }
+        scanNote = jstr(r, "msg", "").ifEmpty { "已唤醒，扫到 ${out.size} 台设备" }
+        warming = false
+    }
 
     suspend fun doScan() {
         scanning = true
@@ -330,7 +349,7 @@ internal fun MacPicker(ctx: Context, bound: String, onPick: (String?) -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "车机广播的是「未解析地址」，能证明车在附近但连不上；真正能连的地址要用下面搜到/绑定过的那个。",
+                    "首次使用需在车通电（上车、刚解锁）时搜一次：车机只在通电窗口广播地址，熄火静止时不发广播，任何客户端都扫不到。搜到后自动记住，以后不必再搜。",
                     fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(10.dp))
@@ -365,6 +384,31 @@ internal fun MacPicker(ctx: Context, bound: String, onPick: (String?) -> Unit) {
                 if (scanNote.isNotEmpty()) {
                     Text(scanNote, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                Text(
+                    if (warming) "正在联网唤醒并搜索…（约 1 分钟）"
+                    else "车机没广播、搜不到时：联网唤醒车机再搜（不解锁不点火）",
+                    fontSize = 11.5.sp,
+                    color = if (warming) MaterialTheme.colorScheme.onSurfaceVariant else SxTokens.bleAccent,
+                    modifier = Modifier.clickable(enabled = !warming && !scanning) {
+                        scope.launch { doWarm() }
+                    }.padding(vertical = 8.dp, horizontal = 4.dp)
+                )
+                Text(
+                    if (pairing) "正在与车机配对…（车机会弹确认就直接确认）"
+                    else "一次配对，换待机可解析：与车机做蓝牙配对（拿 IRK）",
+                    fontSize = 11.5.sp,
+                    color = if (pairing) MaterialTheme.colorScheme.onSurfaceVariant else SxTokens.bleAccent,
+                    modifier = Modifier.clickable(enabled = !pairing && !scanning && !warming) {
+                        scope.launch {
+                            pairing = true
+                            scanNote = "正在找车机广播…"
+                            val r = CarApi.blePairVehicle(ctx)
+                            scanNote = jstr(r, "msg", "error").ifEmpty { if (r.optBoolean("ok", false)) "配对完成" else "配对失败" }
+                            pairing = false
+                            doScan()
+                        }
+                    }.padding(vertical = 8.dp, horizontal = 4.dp)
+                )
                 scanned.forEach { d ->
                     val addr = jstr(d, "mac")
                     val nm = jstr(d, "name").ifEmpty { "未命名" }

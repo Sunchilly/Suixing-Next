@@ -7,7 +7,7 @@ import android.os.Build;
 import java.util.ArrayList;
 import java.util.List;
 
-/* loaded from: C:\Users\Administrator\WorkBuddy\2026-12-15-10-30-09\work\restore\v184_dex\classes.dex */
+
 public final class BlePermissions {
     private BlePermissions() {
     }

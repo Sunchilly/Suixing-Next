@@ -4,19 +4,19 @@ import android.content.Context;
 import java.io.File;
 
 /**
- * CyWall native 库通过 JNI 反调的 Java 存储类。
+ * SxKey native 库通过 JNI 反调的 Java 存储类。
  *
- * libcywall_wrapper.so 的 storageWrite/storageRead 在运行时会按固定类名调用
+ * libsxcark_wrapper.so 的 storageWrite/storageRead 在运行时会按固定类名调用
  * 本包 impl 下的 SecureStorageImpl，
  * addSecureData(String,String) / getSecureDataString(String)。
  * 该类必须与原生库约定的包名、类名、签名完全一致，否则
- * storageWrite("cywallId", ...) 会抛 ClassNotFoundException。
+ * storageWrite("sxkeyId", ...) 会抛 ClassNotFoundException。
  *
- * 逻辑：SharedPreferences(cywall_store) 持久化，
+ * 逻辑：SharedPreferences(sxkey_store) 持久化，
  * filesDir/storage_stub 存在时进入 stub 模式（不落盘）。
  */
 public final class SecureStorageImpl {
-    private static final String PREF = "cywall_store";
+    private static final String PREF = "sxkey_store";
     private static volatile Context sCtx = null;
     private static volatile boolean stubChecked = false;
     private static volatile boolean stubMode = false;
@@ -32,6 +32,7 @@ public final class SecureStorageImpl {
     }
 
     public static void addSecureData(String key, String value) {
+        android.util.Log.i("SecureStorage", "write key=" + key + " len=" + (value == null ? -1 : value.length()));
         if (stub() || sCtx == null || key == null || value == null) {
             return;
         }
@@ -39,10 +40,10 @@ public final class SecureStorageImpl {
     }
 
     public static String getSecureDataString(String key) {
-        if (stub() || sCtx == null || key == null) {
-            return null;
-        }
-        return sCtx.getSharedPreferences(PREF, 0).getString(key, null);
+        String v = (stub() || sCtx == null || key == null) ? null
+                : sCtx.getSharedPreferences(PREF, 0).getString(key, null);
+        android.util.Log.i("SecureStorage", "read key=" + key + " hit=" + (v != null));
+        return v;
     }
 
     public static String[] storedKeys() {

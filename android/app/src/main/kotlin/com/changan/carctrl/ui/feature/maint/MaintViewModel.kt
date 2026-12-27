@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** 维保页数据：官方体检 + 保养信息，两个接口各出一份 JSON。 */
+/** 维保页数据：云端体检 + 保养信息，两个接口各出一份 JSON。 */
 data class MaintUiState(
     val check: JSONObject? = null,
     val maint: JSONObject? = null,

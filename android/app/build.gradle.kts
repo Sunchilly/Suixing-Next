@@ -47,10 +47,19 @@ android {
         applicationId = "com.changan.carctrl"
         minSdk = 26
         targetSdk = 37
-        versionCode = 165
-        versionName = "5.2.12"
+        versionCode = 184
+        versionName = "5.3.1"
 
-        // 只发 arm64：CyWall 原生库仅有 arm64 版本，混入其它 ABI 会装不上
+        // 调试期可注入的设备标识（32 位十六进制），用于与车厂 App 的标识做同源对照。
+        // 留空则一律按本机 ANDROID_ID 现算。值放 local/signing/keystore.properties（不入库）
+        // 的 deviceId.override 键，或环境变量 SX_DEVICE_ID。
+        buildConfigField(
+            "String",
+            "DEVICE_ID_OVERRIDE",
+            "\"${signingValue("deviceId.override", "SX_DEVICE_ID")}\""
+        )
+
+        // 只发 arm64：钥匙原生库仅有 arm64 版本，混入其它 ABI 会装不上
         ndk { abiFilters += listOf("arm64-v8a") }
 
         externalNativeBuild {
@@ -93,7 +102,10 @@ android {
         }
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -101,7 +113,7 @@ android {
     }
 
     packaging {
-        // CyWall 原生库需要解压到 lib 目录加载，等价于旧版 manifest 的 extractNativeLibs=true
+        // 钥匙原生库需要解压到 lib 目录加载，等价于旧版 manifest 的 extractNativeLibs=true
         jniLibs.useLegacyPackaging = true
         resources.excludes += setOf("META-INF/*", "META-INF/**")
     }

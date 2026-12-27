@@ -19,7 +19,7 @@
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }
--keep class com.changan.carctrl.engine.cywall.** { *; }
+-keep class com.changan.carctrl.engine.sxkey.** { *; }
 -keep class com.changan.carctrl.key.** { *; }
 -keep class com.changan.carctrl.gl.** { *; }
 -keep class com.changan.carctrl.cloud.** { *; }

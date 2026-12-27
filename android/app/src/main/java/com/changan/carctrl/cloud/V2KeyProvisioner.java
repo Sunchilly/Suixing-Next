@@ -1,10 +1,12 @@
 package com.changan.carctrl.ble.v2;
 
+import com.changan.carctrl.BuildConfig;
 import com.changan.carctrl.SxLog;
 
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.provider.Settings;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -21,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.SecureRandom;
@@ -28,10 +31,16 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 import java.util.Iterator;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
+
+import java.util.Arrays;
 
 import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * V2 车钥匙云端下发（/app2/api/dk 系列）。
@@ -68,8 +77,18 @@ public final class V2KeyProvisioner {
         JSONObject out = new JSONObject();
         try {
             String token = carPrefs().getString("token", "");
+            String tokenSrc = "account";
+            if (token.isEmpty()) {
+                // 与车控通道共用同一份短信登录态，避免「已登录却提示未登录」
+                token = carPrefs().getString("wyl_token", "");
+                tokenSrc = "wyl";
+            }
             String carId = carPrefs().getString("carId", "");
             String vin = carPrefs().getString("vin", "");
+            SxLog.i(TAG, "设备标识=" + deviceId());
+            SxLog.i(TAG, "provision 开始 tokenSrc=" + tokenSrc
+                    + " carId=" + (carId.isEmpty() ? "空" : "有")
+                    + " vin=" + (vin.isEmpty() ? "空" : "有"));
             if (token.isEmpty()) throw new IllegalStateException("未登录，请先登录长安账号");
             if (carId.isEmpty()) throw new IllegalStateException("未获取到 carId");
 
@@ -90,7 +109,7 @@ public final class V2KeyProvisioner {
                 try {
                     JSONObject prof = http("GET", HOST + "/app2/api/user-profile/get-profile?carId="
                             + URLEncoder.encode(carId, "UTF-8") + "&token=" + URLEncoder.encode(token, "UTF-8"), null);
-                    SxLog.d(TAG, "profile resp=" + trunc(prof.toString()));
+                    SxLog.i(TAG, "profile resp=" + trunc(prof.toString()));
                     userId = deepFindUserId(prof);
                     if (!userId.isEmpty()) {
                         carPrefs().edit().putString("userId", userId).apply();
@@ -116,27 +135,45 @@ public final class V2KeyProvisioner {
 
             // 云端支持哪些钥匙能力（是否允许点火 LAUNCH / ENGINE）：走加密信封（服务端要求 s 非空）
             try {
-                TreeMap<String, Object> ff = params("carId", carId, "deviceInfo", deviceInfoJson());
+                TreeMap<String, Object> ff = params("deviceInfo", deviceInfoJson());
                 if (!userId.isEmpty()) ff.put("userId", userId);
+                ff.put("carId", carId);
                 JSONObject feat = post("/app2/api/dk/key/query-supported-featured", token, serverKey, ff);
-                SxLog.d(TAG, "supported-featured resp=" + trunc(feat.toString()));
+                SxLog.i(TAG, "supported-featured resp=" + trunc(feat.toString()));
             } catch (Throwable t) {
                 SxLog.w(TAG, "supported-featured failed", t);
             }
 
             // 云端会话 ID（签发/激活钥匙前一般要先申请）
             try {
-                TreeMap<String, Object> sf = params("appId", APP_ID, "carId", carId,
-                        "keyType", String.valueOf(1 << 2), "deviceId", deviceId(), "phoneType", phoneType());
-                if (!userId.isEmpty()) sf.put("userId", userId);
-                JSONObject sess = post("/app2/api/dk/session/apply-for-session-id", token, serverKey, sf);
-                SxLog.d(TAG, "session resp=" + trunc(sess.toString()));
+                String selfApp = ctx.getPackageName();
+                outer:
+                for (String appId : new String[]{APP_ID, selfApp}) {
+                    for (int kt : new int[]{0, 1}) {
+                        org.json.JSONObject body = new org.json.JSONObject();
+                        body.put("carId", carId);
+                        if (!userId.isEmpty()) body.put("userId", userId);
+                        body.put("keyType", kt);
+                        body.put("appId", appId);
+                        body.put("deviceId", deviceId());
+                        // 服务端按自己的字段清单校验（缺 phoneType 直接 40006），
+                        // 因此不能照 SDK 方法签名精简，phoneType 必须带
+                        body.put("phoneType", phoneType());
+                        JSONObject sess = jsonPostRaw("/app2/api/dk/session/apply-for-session-id",
+                                token, carId, body, appId);
+                        SxLog.i(TAG, "session appId=" + appId + " keyType=" + kt
+                                + " resp=" + trunc(sess.toString()));
+                        adoptCloudVehicleId(sess);
+                        if (ok(sess)) break outer;
+                    }
+                }
             } catch (Throwable t) {
                 SxLog.w(TAG, "session failed", t);
             }
 
             String publicKeyId = sp.getString("publicKeyId", "");
-            if (publicKeyId.isEmpty()) {
+            // 每次签发前重新登记本机公钥：缓存值可能来自另一份密钥对，服务端拿旧公钥验签就会一直「签名不正确」
+            if (true) {
                 TreeMap<String, Object> rf = params(
                         "appId", APP_ID,
                         "publicKey", publicB64,
@@ -144,7 +181,7 @@ public final class V2KeyProvisioner {
                         "deviceId", deviceId());
                 if (!userId.isEmpty()) rf.put("userId", userId);
                 JSONObject reg = post("/app2/api/dk/key/register", token, serverKey, rf);
-                SxLog.d(TAG, "register resp=" + trunc(reg.toString()));
+                SxLog.i(TAG, "register resp=" + trunc(reg.toString()));
                 // 云端把 publicKeyId 直接放在 data 里（标量字符串），不是对象
                 Object rd = reg.opt("data");
                 if (rd instanceof JSONObject) {
@@ -160,47 +197,106 @@ public final class V2KeyProvisioner {
             }
             out.put("publicKeyId", publicKeyId);
 
-            TreeMap<String, Object> qf = params(
-                    "appId", APP_ID,
-                    "carId", carId,
-                    "deviceId", deviceId());
-            if (!userId.isEmpty()) qf.put("userId", userId);
-            SxLog.i(TAG, "query-key params keys=" + qf.keySet() + " userIdLen=" + userId.length());
-            JSONObject query = post("/app2/api/dk/key/query-key", token, serverKey, qf);
-            SxLog.d(TAG, "query-key resp=" + trunc(query.toString()));
-            if (!ok(query)) throw new IllegalStateException("查询钥匙失败: " + query);
+            // 无钥匙进入钥匙登记：字段与公钥注册同构（deviceId/appId/publicKey/algorithm），
+            // 云端据此把本机写入该车的解锁钥匙清单，失败不影响主签发流程。
+            try {
+                JSONObject uk = new JSONObject();
+                uk.put("deviceId", deviceId());
+                uk.put("appId", APP_ID);
+                uk.put("publicKey", publicB64);
+                uk.put("algorithm", "RSA");
+                String ukUrl = HOST + "/app2/api/user-profile/unlock-key/add?token="
+                        + URLEncoder.encode(token, "UTF-8") + "&carId=" + URLEncoder.encode(carId, "UTF-8");
+                JSONObject ukResp = http("POST", ukUrl, uk.toString());
+                SxLog.i(TAG, "unlock-key/add resp=" + trunc(ukResp.toString()));
+            } catch (Throwable t) {
+                SxLog.w(TAG, "unlock-key/add failed", t);
+            }
 
-            JSONArray keys = asArray(query);
+            JSONObject query = null;
+            JSONArray keys = null;
+            for (int variant = 0; variant < 4; variant++) {
+                int pt = (variant % 2 == 0) ? 1 : 2;
+                boolean withDev = variant < 2;
+                TreeMap<String, Object> qf = params(
+                        "appId", APP_ID,
+                        "carId", carId,
+                        "protocolType", String.valueOf(pt));
+                if (withDev) qf.put("deviceId", deviceId());
+                if (!userId.isEmpty()) qf.put("userId", userId);
+                SxLog.i(TAG, "query-key v=" + variant + " pt=" + pt + " withDev=" + withDev
+                        + " keys=" + qf.keySet());
+                query = post("/app2/api/dk/key/query-key", token, serverKey, qf);
+                SxLog.i(TAG, "query-key(v=" + variant + ") resp=" + trunc(query.toString()));
+                keys = asArray(query);
+                if (keys != null && keys.length() > 0) break;
+            }
+            if (query != null && !ok(query)) throw new IllegalStateException("查询钥匙失败: " + query);
+
             if (keys == null || keys.length() == 0) {
                 // 本地没有密钥记录时，先让云端把该账号名下的钥匙同步下来再查一次
                 try {
                     TreeMap<String, Object> syf = params("appId", APP_ID, "carId", carId);
                     if (!userId.isEmpty()) syf.put("userId", userId);
                     JSONObject sync = post("/app2/api/dk/key/sync-key", token, serverKey, syf);
-                    SxLog.d(TAG, "sync-key resp=" + trunc(sync.toString()));
-                    query = post("/app2/api/dk/key/query-key", token, serverKey, qf);
-                    SxLog.d(TAG, "query-key(after sync) resp=" + trunc(query.toString()));
-                    keys = asArray(query);
+                    SxLog.i(TAG, "sync-key resp=" + trunc(sync.toString()));
+                    for (int pt : new int[]{1, 2}) {
+                        TreeMap<String, Object> qf = params(
+                                "appId", APP_ID,
+                                "carId", carId,
+                                "deviceId", deviceId(),
+                                "protocolType", String.valueOf(pt));
+                        if (!userId.isEmpty()) qf.put("userId", userId);
+                        query = post("/app2/api/dk/key/query-key", token, serverKey, qf);
+                        SxLog.i(TAG, "query-key(after sync pt=" + pt + ") resp=" + trunc(query.toString()));
+                        keys = asArray(query);
+                        if (keys != null && keys.length() > 0) break;
+                    }
                 } catch (Throwable t) {
                     SxLog.w(TAG, "sync-key failed", t);
                 }
             }
             out.put("keyCount", keys == null ? 0 : keys.length());
             JSONObject picked = pickOwnerKey(keys);
-            if (picked == null) throw new IllegalStateException("云端没有可用车主钥匙（请先在车厂 App 签发蓝牙钥匙）");
+            if (picked == null) {
+                // 首次签发：云端还没有钥匙记录，直接用 publicKeyId 走车主下载签发
+                picked = new JSONObject();
+                picked.put("owner", true);
+                picked.put("protocolType", 1);
+                SxLog.i(TAG, "云端无钥匙记录，按首次签发送发（publicKeyId 直下）");
+            }
             out.put("picked", picked);
 
-            int protocolType = picked.optInt("protocolType", 3);
+            // 服务端只受理 1（私有钥匙）与 2（钱包钥匙），缺省必须取 1，取 3/4 会直接 40006
+            int protocolType = picked.optInt("protocolType", 1);
             String recordId = picked.optString("recordId", "");
             boolean owner = picked.optInt("cardType", 0) == 0 || recordId.isEmpty();
-            JSONObject dl;
+            JSONObject dl = new JSONObject();
             if (owner) {
+                // 服务端只对 carId / protocolType / publicKeyId / userId 这四项验签，
+                // 多带 vin、mac、walletManufacturer 反而判「签名不正确」。
+                // protocolType=2 为钱包钥匙（ICCOA 材料），签发需要数秒，需轮询等待。
+                // 私有钥匙取 protocolType=1（私有钥匙，返回 cardInfoEnc/dkeyEnc 可本地解出）；
+                // protocolType=2 是钱包钥匙，材料在安全单元里，车厂侧只存元信息。
                 TreeMap<String, Object> df = params(
                         "carId", carId,
                         "publicKeyId", publicKeyId,
-                        "protocolType", String.valueOf(protocolType));
+                        "protocolType", "1");
                 if (!userId.isEmpty()) df.put("userId", userId);
-                dl = post("/app2/api/dk/key/download", token, serverKey, df);
+                for (int attempt = 0; attempt < 4; attempt++) {
+                    dl = post("/app2/api/dk/key/download", token, serverKey, df);
+                    SxLog.i(TAG, "download attempt=" + attempt + " resp=" + trunc(dl.toString()));
+                    if (ok(dl)) break;
+                    String msg = String.valueOf(dl.optString("msg", ""));
+                    if (msg.contains("mac")) {
+                        // 车机蓝牙地址由车端异步上报云端，未同步前会一直回 mac 为空。
+                        // 实测连续 12 次（约 96 秒）全部同一返回，长轮询只会让界面像卡死，收敛到 4 次（约 20 秒）。
+                        Thread.sleep(5000);
+                        continue;
+                    }
+                    if (!msg.contains("稍后")) break;
+                    Thread.sleep(6000);
+                }
             } else {
                 TreeMap<String, Object> df = params(
                         "carId", carId,
@@ -208,7 +304,7 @@ public final class V2KeyProvisioner {
                         "recordId", recordId,
                         "protocolType", String.valueOf(protocolType));
                 if (!userId.isEmpty()) df.put("userId", userId);
-                dl = post("/app2/api/dk/key/download-share", token, serverKey, df);
+                dl = post("/app2/api/dk/key/download-share-key", token, serverKey, df);
             }
             if (!ok(dl)) throw new IllegalStateException("下载钥匙失败: " + dl);
             SxLog.i(TAG, "download resp keys=" + keySet(dl) + " dataKeys=" + keySet(dataOf(dl)));
@@ -223,7 +319,7 @@ public final class V2KeyProvisioner {
             byte[] dkeyPlain = rsaDecrypt(kp.getPrivate(), dkeyEnc);
 
             V2KeyMaterial m = new V2KeyMaterial();
-            m.cardSeid = deviceId();
+            m.cardSeid = cardSeid();
             String[] card = pickCard(picked, cardPlain);
             m.cardId = card[0];
             m.cardInfo = card[1];
@@ -318,12 +414,116 @@ public final class V2KeyProvisioner {
         String sign = V2Protocol.privateKeySign(params, keyPair().getPrivate());
         params.put("privateKeySign", sign);
         String s = V2Protocol.encodeEnvelope(params, serverKey);
-        String body = "token=" + URLEncoder.encode(token, "UTF-8") + "&s=" + URLEncoder.encode(s, "UTF-8");
-        JSONObject r = http("POST", HOST + path, body);
-        if (r.optInt("code", -1) == 401 || r.optInt("status_code", 0) == 401) {
+        // 与表单提交规范一致：token 与 carId 走 URL query，body 只有加密信封 s
+        String carId = carPrefs().getString("carId", "");
+        StringBuilder u = new StringBuilder(HOST + path).append("?").append("&token=")
+                .append(URLEncoder.encode(token, "UTF-8"));
+        if (carId != null && !carId.isEmpty()) {
+            u.append("&carId=").append(URLEncoder.encode(carId, "UTF-8"));
+        }
+        String body = "s=" + URLEncoder.encode(s, "UTF-8");
+        JSONObject r = http("POST", u.toString(), body);
+        int code = r.optInt("code", -1);
+        if (code == 1 || code == -1000) {
+            // 接口语义：1 与 -1000 表示服务端公钥已失效，清掉缓存公钥后重取并重发一次
+            try {
+                PublicKey fresh = parsePublicKey(getServerPublicKey(token));
+                TreeMap<String, Object> again = new TreeMap<>(raw);
+                again.put("nonce", V2Protocol.createNonce());
+                again.put("privateKeySign", V2Protocol.privateKeySign(again, keyPair().getPrivate()));
+                String s2 = V2Protocol.encodeEnvelope(again, fresh);
+                r = http("POST", u.toString(), "s=" + URLEncoder.encode(s2, "UTF-8"));
+                code = r.optInt("code", -1);
+                SxLog.w(TAG, "服务端公钥失效，已重取重发 " + path + " code=" + code);
+            } catch (Exception e) {
+                SxLog.w(TAG, "公钥重试失败 " + path, e);
+            }
+        }
+        if (code == 401 || r.optInt("status_code", 0) == 401) {
             throw new IllegalStateException("登录态失效，请重新登录");
         }
         return r;
+    }
+
+    /**
+     * 明文 JSON 提交：token 与 carId 走 URL query，body 为 application/json。
+     * 会话申请这类接口不接受加密信封，必须走这条通道。
+     */
+    /**
+     * 请求头。服务端按 appId/deviceId/Authorization 这组头做设备与通讯密钥校验，
+     * 缺任一项会直接回「蓝牙设备通讯密钥不匹配」。token 为 null 时从车辆偏好里取。
+     */
+    private void addOfficialHeaders(HttpURLConnection c, String token) {
+        addOfficialHeaders(c, token, APP_ID);
+    }
+
+    private void addOfficialHeaders(HttpURLConnection c, String token, String appIdOverride) {
+        String tk = token;
+        if (tk == null || tk.isEmpty()) {
+            try {
+                tk = carPrefs().getString("token", "");
+            } catch (Throwable ignore) {
+                tk = "";
+            }
+        }
+        try {
+            c.setRequestProperty("appId", appIdOverride == null ? APP_ID : appIdOverride);
+            c.setRequestProperty("appVersion", "V3.3.0");
+            c.setRequestProperty("language", "zh_CN");
+            c.setRequestProperty("appType", "Android");
+            c.setRequestProperty("deviceType", deviceTypeHeader());
+            c.setRequestProperty("deviceId", deviceId());
+            if (tk != null && !tk.isEmpty()) c.setRequestProperty("Authorization", tk);
+        } catch (Throwable t) {
+            SxLog.w(TAG, "请求头写入失败", t);
+        }
+    }
+
+    private JSONObject jsonPostRaw(String path, String token, String carId, org.json.JSONObject body) throws Exception {
+        return jsonPostRaw(path, token, carId, body, null);
+    }
+
+    private JSONObject jsonPostRaw(String path, String token, String carId, org.json.JSONObject body,
+                                   String appIdOverride) throws Exception {
+        String url = HOST + path
+                + "?token=" + java.net.URLEncoder.encode(token, "UTF-8")
+                + "&carId=" + java.net.URLEncoder.encode(carId, "UTF-8");
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        try {
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(20000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            addOfficialHeaders(c, token, appIdOverride);
+            byte[] raw = body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            c.setFixedLengthStreamingMode(raw.length);
+            try (java.io.OutputStream os = c.getOutputStream()) {
+                os.write(raw);
+            }
+            int code = c.getResponseCode();
+            java.io.InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            if (is != null) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) > 0) bo.write(buf, 0, n);
+                is.close();
+            }
+            String text = bo.toString("UTF-8");
+            JSONObject out;
+            try {
+                out = new JSONObject(text);
+            } catch (Exception e) {
+                out = new JSONObject();
+                out.put("code", code);
+                out.put("raw", trunc(text));
+            }
+            if (code == 401) throw new IllegalStateException("登录态失效，请重新登录");
+            return out;
+        } finally {
+            c.disconnect();
+        }
     }
 
     // ---------------------------------------------------------------- keys
@@ -443,15 +643,30 @@ public final class V2KeyProvisioner {
         return (Build.MANUFACTURER + "," + Build.MODEL).toUpperCase(java.util.Locale.ROOT);
     }
 
+    /** 请求头的设备型号位：服务端只接受厂商名原样，不做大写、不带机型。 */
+    private String deviceTypeHeader() {
+        String mf = Build.MANUFACTURER;
+        return mf == null ? "" : mf;
+    }
+
+    /** 本应用版本名（作为 clientVersion 提交） */
+    private String appVersion() {
+        try {
+            String v = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+            return v == null ? "" : v;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     /** 设备信息：按 DeviceInfo 字段名组装，服务端只校验关键项 */
     private String deviceInfoJson() {
         JSONObject o = new JSONObject();
         try {
-            o.put("deviceId", deviceId());
-            o.put("appId", APP_ID);
-            o.put("phoneType", phoneType());
-            o.put("osVersion", "Android " + Build.VERSION.RELEASE);
-            o.put("sdkVersion", Build.VERSION.SDK_INT);
+            o.put("terminal", phoneType());
+            o.put("romVersion", Build.DISPLAY == null ? ("Android " + Build.VERSION.RELEASE) : Build.DISPLAY);
+            o.put("clientVersion", appVersion());
+            o.put("walletManufacturer", "CHANGAN");
         } catch (Exception ignored) { SxLog.quiet("V2KeyProvisioner", ignored); }
         return o.toString();
     }
@@ -503,10 +718,14 @@ public final class V2KeyProvisioner {
     // ---------------------------------------------------------------- parse key
 
     private static int protocolTypeOf(JSONObject k) {
-        // 钥匙类型为手机钱包类时，云端协议标识固定取值；缺省按该类处理
-        return 1 << 1 | 1;
+        // 服务端仅受理私有钥匙与钱包钥匙两种协议标识，缺省按私有钥匙处理
+        return 1;
     }
 
+    /**
+     * 选车主钥匙。不按协议标识做白名单过滤——服务端返回什么就用什么，
+     * 过滤会导致真实记录被整条跳过，最终误报「没有可用车主钥匙」。
+     */
     private static JSONObject pickOwnerKey(JSONArray keys) {
         if (keys == null) return null;
         JSONObject fallback = null;
@@ -515,7 +734,8 @@ public final class V2KeyProvisioner {
             if (k == null) continue;
             int protocol = k.optInt("protocolType", protocolTypeOf(k));
             int cardType = k.optInt("cardType", -1);
-            if (protocol != 3 && protocol != 4) continue;
+            SxLog.i(TAG, "钥匙记录[" + i + "] protocolType=" + protocol + " cardType=" + cardType
+                    + " recordId=" + k.optString("recordId", ""));
             if (cardType == 0) return k; // 车主钥匙
             if (fallback == null) fallback = k;
         }
@@ -579,7 +799,7 @@ public final class V2KeyProvisioner {
 
     /**
      * CCC 车主钥匙激活第一步：`/app2/api/dk/ccc/activate-key`。
-     * 官方流程为「钥匙下载完 → 人在车上、整车上电 → 点连接车辆蓝牙 → 激活」，
+     * 标准流程为「钥匙下载完 → 人在车上、整车上电 → 点连接车辆蓝牙 → 激活」，
      * 服务端会同时把配对口令下发给车机（无需车内输入）。返回服务端原始应答。
      */
     public JSONObject cccActivate() throws Exception {
@@ -598,6 +818,7 @@ public final class V2KeyProvisioner {
         c.setReadTimeout(25000);
         c.setRequestProperty("User-Agent", "okhttp/4.12.0");
         c.setRequestProperty("Accept", "application/json");
+        addOfficialHeaders(c, null);
         if (json != null) {
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -634,6 +855,7 @@ public final class V2KeyProvisioner {
         c.setReadTimeout(20000);
         c.setRequestProperty("User-Agent", "okhttp/4.12.0");
         c.setRequestProperty("Accept", "application/json");
+        addOfficialHeaders(c, null);
         if (form != null) {
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
@@ -659,12 +881,116 @@ public final class V2KeyProvisioner {
         c.disconnect();
         try {
             JSONObject o = new JSONObject(data);
-            if (encHeader != null) o.put("_enc", encHeader);
+            if (encHeader != null) {
+                o.put("_enc", encHeader);
+                applyEnvelopeDecode(o, encHeader);
+            }
             return o;
         } catch (Exception e) {
             JSONObject o = new JSONObject().put("raw", data).put("http", code);
-            if (encHeader != null) o.put("_enc", encHeader);
+            if (encHeader != null) {
+                o.put("_enc", encHeader);
+                applyEnvelopeDecode(o, encHeader);
+            }
             return o;
+        }
+    }
+
+    /**
+     * 云端对个别响应做了内容加密：响应头给出密钥，正文 data.cipherText 是密文，
+     * 解密后的明文再回填到 data 里。不解这一层，成功响应会被当成空数据丢掉。
+     * 解密实现本身在受保护模块内，这里按 AES 常见组合逐个试，能解析成 JSON 才算解对。
+     */
+    private static void applyEnvelopeDecode(JSONObject o, String header) {
+        try {
+            JSONObject d = o.optJSONObject("data");
+            String ct = d == null ? "" : d.optString("cipherText", "");
+            if (ct.isEmpty()) return;
+            String plain = tryDecodeCipher(header, ct);
+            if (plain == null) {
+                o.put("_encFail", true);
+                SxLog.w(TAG, "响应为密文但未解出明文 ct=" + ct.length() + " key=" + header.length());
+                return;
+            }
+            o.put("_encOk", true);
+            String t = plain.trim();
+            if (t.startsWith("{")) o.put("data", new JSONObject(t));
+            else if (t.startsWith("[")) o.put("data", new JSONArray(t));
+            else o.put("data", t);
+        } catch (Exception e) {
+            SxLog.quiet(TAG, e);
+        }
+    }
+
+    private static String tryDecodeCipher(String header, String cipherText) {
+        byte[] ct = b64(cipherText);
+        if (ct == null || ct.length == 0) return null;
+        java.util.List<byte[]> keys = new java.util.ArrayList<>();
+        byte[] hb = b64(header);
+        if (hb != null) {
+            keys.add(hb);
+            if (hb.length > 16) keys.add(Arrays.copyOfRange(hb, 0, 16));
+        }
+        byte[] hu = header.getBytes(StandardCharsets.UTF_8);
+        keys.add(hu);
+        if (hu.length > 16) keys.add(Arrays.copyOfRange(hu, 0, 16));
+        try {
+            keys.add(MessageDigest.getInstance("MD5").digest(hu));
+        } catch (Exception e) {
+            SxLog.quiet(TAG, e);
+        }
+        byte[] zero = new byte[16];
+        for (byte[] k : keys) {
+            if (k == null || (k.length != 16 && k.length != 24 && k.length != 32)) continue;
+            String p = aesTry("AES/ECB/PKCS5Padding", k, null, ct);
+            if (p != null) return p;
+            byte[] ivK = Arrays.copyOf(k, 16);
+            for (String m : new String[]{"AES/CBC/PKCS5Padding", "AES/CBC/NoPadding"}) {
+                p = aesTry(m, k, zero, ct);
+                if (p != null) return p;
+                p = aesTry(m, k, ivK, ct);
+                if (p != null) return p;
+            }
+        }
+        return null;
+    }
+
+    private static String aesTry(String mode, byte[] key, byte[] iv, byte[] data) {
+        try {
+            Cipher c = Cipher.getInstance(mode);
+            SecretKeySpec ks = new SecretKeySpec(key, "AES");
+            if (iv == null) c.init(Cipher.DECRYPT_MODE, ks);
+            else c.init(Cipher.DECRYPT_MODE, ks, new IvParameterSpec(iv));
+            byte[] out = c.doFinal(data);
+            if (out == null || out.length == 0) return null;
+            String s = new String(out, StandardCharsets.UTF_8).trim();
+            if (s.isEmpty()) return null;
+            char c0 = s.charAt(0);
+            if (c0 == '{') {
+                new JSONObject(s);
+                return s;
+            }
+            if (c0 == '[') {
+                new JSONArray(s);
+                return s;
+            }
+        } catch (Exception e) {
+            SxLog.quiet(TAG, e);
+        }
+        return null;
+    }
+
+    private static byte[] b64(String s) {
+        if (s == null || s.isEmpty()) return null;
+        try {
+            return Base64.getDecoder().decode(s);
+        } catch (Exception e) {
+            try {
+                return Base64.getMimeDecoder().decode(s);
+            } catch (Exception ignored) {
+                SxLog.quiet(TAG, ignored);
+                return null;
+            }
         }
     }
 
@@ -712,15 +1038,117 @@ public final class V2KeyProvisioner {
         return m;
     }
 
+    /**
+     * 云端设备标识。必须与车厂 App 同源：md5hex(android_id)，服务端按该值索引本机钥匙记录。
+     * 调试期可用注入值做同源对照；未注入时按本机 ANDROID_ID 现算。
+     */
     private String deviceId() {
-        String id = sp.getString("deviceId", "");
-        if (!id.isEmpty()) return id;
-        // 16 字节随机标识，与 GPD 里的 cardSEID 完全一致
-        byte[] raw = new byte[16];
-        new SecureRandom().nextBytes(raw);
-        id = V2Crypto.bytesToHex(raw, true);
-        sp.edit().putString("deviceId", id).apply();
+        String ov = BuildConfig.DEVICE_ID_OVERRIDE;
+        if (ov != null) {
+            ov = ov.trim().toLowerCase(Locale.ROOT);
+            if (ov.matches("[0-9a-f]{32}")) {
+                SxLog.i(TAG, "deviceId=注入值");
+                return ov;
+            }
+        }
+        return cardSeid();
+    }
+
+    /**
+     * 卡内 SE 标识（GPD 的 5A 字段）。与云端设备标识解耦：
+     * 云端标识被注入时，这里仍按本机 ANDROID_ID 现算，避免把已通过的认证带偏。
+     */
+    private String cardSeid() {
+        // 必须以本机 ANDROID_ID 现算：早期若读不到就退化成随机 UUID 并落了缓存，
+        // 服务端会认定成另一台设备，导致车机蓝牙标识（mac）对不上、下载恒报「mac 地址为空」。
+        String raw = null;
+        try {
+            raw = Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.ANDROID_ID);
+        } catch (Throwable t) {
+            SxLog.w(TAG, "读取 android_id 失败", t);
+        }
+        String id;
+        if (raw == null || raw.isEmpty() || "null".equalsIgnoreCase(raw)) {
+            id = sp.getString("deviceId", "");
+            if (id.length() != 32) id = md5Hex(UUID.randomUUID().toString());
+        } else {
+            id = md5Hex(raw);
+        }
+        sp.edit().putString("deviceId", id).putBoolean("deviceIdSeeded", true).apply();
+        SxLog.i(TAG, "cardSeid=" + id.substring(0, Math.min(4, id.length())) + "… len=" + id.length());
         return id;
+    }
+
+    /** MD5 摘要转 32 位小写 hex，与车厂 App 的字节转 hex 输出格式一致。 */
+    private static String md5Hex(String s) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("MD5");
+            byte[] d = md.digest(s.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(d.length * 2);
+            for (byte b : d) sb.append(String.format(Locale.US, "%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return UUID.randomUUID().toString().replace("-", "");
+        }
+    }
+
+    /** 已绑定车机的蓝牙标识（大写，无分隔符；为空则跳过相关变体）。 */
+    private String vehicleMac() {
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences("dk_vkey", Context.MODE_PRIVATE);
+            String m = sp.getString("vehicle_mac", "");
+            if (m == null) return "";
+            m = m.trim().toUpperCase(java.util.Locale.ROOT).replace(":", "").replace("-", "");
+            return m.length() == 12 ? m : "";
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /**
+     * 云端下发的车机标识落到本地，作为后续连接与绑定的依据。
+     * 只接受 12 位十六进制（蓝牙地址形态），其余形态一律不落库，避免把会话号写成车机地址。
+     */
+    private void adoptCloudVehicleId(JSONObject sess) {
+        try {
+            if (sess == null) return;
+            String v = "";
+            JSONObject d = sess.optJSONObject("data");
+            if (d != null) {
+                v = firstNonEmpty(d, "vehicleId", "blueId", "mac", "bleMac", "deviceMac", "vehicleMac");
+                if (v.isEmpty()) {
+                    Object o = d.opt("data");
+                    if (o instanceof JSONObject) {
+                        v = firstNonEmpty((JSONObject) o, "vehicleId", "blueId", "mac", "bleMac");
+                    }
+                }
+            }
+            if (v.isEmpty()) v = firstNonEmpty(sess, "vehicleId", "blueId", "mac", "bleMac");
+            if (v.isEmpty()) return;
+            String norm = v.trim().toUpperCase(java.util.Locale.ROOT)
+                    .replace(":", "").replace("-", "").replace(" ", "");
+            if (norm.length() != 12 || !isHex(norm)) {
+                SxLog.i(TAG, "云端车机标识非地址形态，忽略 len=" + norm.length());
+                return;
+            }
+            SharedPreferences sp = ctx.getSharedPreferences("dk_vkey", Context.MODE_PRIVATE);
+            String old = sp.getString("vehicle_mac", "");
+            if (norm.equalsIgnoreCase(old == null ? "" : old)) {
+                SxLog.i(TAG, "云端车机标识与本地一致 " + maskMac(norm));
+                return;
+            }
+            sp.edit().putString("vehicle_mac", norm).apply();
+            SxLog.i(TAG, "云端车机标识已落库 " + maskMac(norm) + " 原=" + maskMac(old));
+        } catch (Throwable t) {
+            SxLog.w(TAG, "adoptCloudVehicleId failed", t);
+        }
+    }
+
+    private static String maskMac(String mac) {
+        if (mac == null) return "-";
+        String s = mac.replace(":", "").replace("-", "");
+        if (s.length() != 12) return "-";
+        return s.substring(0, 6) + "****" + s.substring(10);
     }
 
     private SharedPreferences carPrefs() {
@@ -766,10 +1194,10 @@ public final class V2KeyProvisioner {
     private static JSONObject summarizeKey(V2KeyMaterial m) {
         JSONObject o = new JSONObject();
         try {
-            o.put("cardSeid", m.cardSeid);
+            o.put("cardSeidLen", m.cardSeid.length());
             o.put("cardId", m.cardId);
             o.put("cardInfoLen", m.cardInfo.length());
-            o.put("dKey", m.dKey);
+            o.put("dKeyLen", m.dKey.length());
             o.put("bleMac", m.bleMac == null ? "" : m.bleMac);
             o.put("protocolType", m.protocolType);
         } catch (Exception ignored) { SxLog.quiet("V2KeyProvisioner", ignored); }

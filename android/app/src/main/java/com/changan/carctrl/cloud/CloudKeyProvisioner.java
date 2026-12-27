@@ -6,13 +6,13 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.util.Log;
 
-import com.changan.carctrl.engine.cywall.CyWall;
-import com.changan.carctrl.keynative.CYWALLController;
-import com.changan.carctrl.keytls.nativebridge.cywalltls.CyWallSetupResult;
-import com.changan.carctrl.keytls.nativebridge.cywalltls.CyWallWrapper;
-import com.changan.carctrl.keytls.nativebridge.cywalltls.tls.ConnectionInfoObject;
+import com.changan.carctrl.engine.sxkey.SxKey;
+import com.changan.carctrl.keynative.SXCARKController;
+import com.changan.carctrl.keytls.nativebridge.sxcarktls.SxCarkSetupResult;
+import com.changan.carctrl.keytls.nativebridge.sxcarktls.SxCarkWrapper;
+import com.changan.carctrl.keytls.nativebridge.sxcarktls.tls.ConnectionInfoObject;
 import com.changan.carctrl.keytls.nativebridge.impl.SecureStorageImpl;
-import com.changan.carctrl.keytls.nativebridge.CyWallStrings;
+import com.changan.carctrl.keytls.nativebridge.SxKeyStrings;
 import com.changan.carctrl.keytls.nativebridge.KeyStoreCodec;
 
 import org.json.JSONArray;
@@ -26,15 +26,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-import com.changan.carctrl.keys.core.DkCore;
+import com.changan.carctrl.keys.core.SxCore;
 
 /**
  * 从长安云端自动申请 / 下载蓝牙数字钥匙。
  *
- * 流程（通过 CyWall 内置 mbedTLS 的 mTLS 通道访问 dck3.iov.changan.com.cn:443）：
- *   ① 初始化 TLS 设备身份（CYWALLWrapperInit + CyWallWrapper.setup）
+ * 流程（通过 SxKey 内置 mbedTLS 的 mTLS 通道访问 dck3.iov.changan.com.cn:443）：
+ *   ① 初始化 TLS 设备身份（SXCARKWrapperInit + SxCarkWrapper.setup）
  *   ② registerSdk 注册设备 → 返回 wrapkey/privkey/spki/jwtToken/userHash
- *   ③ 写入 CyWall 密钥 + SecureStorageImpl 存身份
+ *   ③ 写入 SxKey 密钥 + SecureStorageImpl 存身份
  *   ④ reqVkUpdate 对账 → 认领已有钥匙 或 无则可申请
  *   ⑤ 申请：buildCsrBody → SHA256 → rsaSign → wrapCsr → reqVkey
  *   ⑥ 轮询 reqVkDownload 签发 → 得到 kcom/krindex/discval/cert
@@ -47,7 +47,7 @@ public final class CloudKeyProvisioner {
     private static final Charset UTF8 = Charset.forName("UTF-8");
     private static final String HOST = "dck3.iov.changan.com.cn";
     private static final String PATH = "/vkey/appsvr/appsvr/v2/";
-    private static final String LICENSE = "license-prod.cywall";
+    private static final String LICENSE = "license-prod.sxkey";
     /** 授权位按「门锁 | 车窗 | 尾门 | 引擎」组合，写成位运算而不是字面真值。 */
     private static final String PERM_DOOR_WINDOW_TRUNK_ENGINE =
             String.valueOf((1 << 0) | (1 << 1) | (1 << 2) | (1 << 3));
@@ -55,12 +55,12 @@ public final class CloudKeyProvisioner {
     private static final String KEY_TYPE_OWNER = String.valueOf(1 << 0);
 
     private final Context ctx;
-    private final CyWallControllerBridge cy;
-    private final CyWallWrapper tls = CyWallWrapper.getInstance();
+    private final SxKeyControllerBridge cy;
+    private final SxCarkWrapper tls = SxCarkWrapper.getInstance();
     private final Listener listener;
-    private static volatile boolean tlsReady;   // 对应 yd0.d
-    private static volatile boolean identityOk; // 对应 yd0.e
-    private static volatile boolean lastServiceUnavailable; // 对应 yd0.f
+    private static volatile boolean tlsReady;   // 对应云端对账标志
+    private static volatile boolean identityOk; // 对应云端身份校验标志
+    private static volatile boolean lastServiceUnavailable; // 对应服务不可用标志
     /** 同一时刻只允许一个签发流程（并发申请会让先发的 reqId 永远失败）。 */
     private static final Object PROVISION_LOCK = new Object();
 
@@ -85,10 +85,10 @@ public final class CloudKeyProvisioner {
         }
     }
 
-    /** 把 native CyWall 门面抽象出来，便于自检注入。 */
-    public interface CyWallControllerBridge {
+    /** 把 native SxKey 门面抽象出来，便于自检注入。 */
+    public interface SxKeyControllerBridge {
         int init(String dir, ContextWrapper cw, String license);
-        String cywallId();
+        String sxkeyId();
         int saveWrappedKey(byte[] key, int len);
         int savePrivateKey(byte[] key, int len);
         int saveKcom(byte[] key, int len, int krIndex);
@@ -98,10 +98,10 @@ public final class CloudKeyProvisioner {
     public CloudKeyProvisioner(Context context, Listener listener) {
         this.ctx = context.getApplicationContext();
         this.listener = listener;
-        this.cy = new CyWallControllerBridge() {
-            private final CYWALLController c = new CYWALLController();
-            public int init(String dir, ContextWrapper cw, String license) { return c.CYWALLWrapperInit(dir, cw, license); }
-            public String cywallId() { try { return c.CYWALLWrapperGetCYWALLId(); } catch (Throwable t) { return null; } }
+        this.cy = new SxKeyControllerBridge() {
+            private final SXCARKController c = new SXCARKController();
+            public int init(String dir, ContextWrapper cw, String license) { return c.SXCARKWrapperInit(dir, cw, license); }
+            public String sxkeyId() { try { return c.SXCARKWrapperGetSXKeyId(); } catch (Throwable t) { return null; } }
             public int saveWrappedKey(byte[] k, int n) { return c.saveWrappedKey(k, n); }
             public int savePrivateKey(byte[] k, int n) { return c.savePrivateKey(k, n); }
             public int saveKcom(byte[] k, int n, int idx) { return c.saveKcom(k, n, idx); }
@@ -119,9 +119,9 @@ public final class CloudKeyProvisioner {
         if (tlsReady) {
             return true;
         }
-        String host = CyWallStrings.str(47); // dck3.iov.changan.com.cn
-        String lic = CyWallStrings.str(13);  // license-prod.cywall
-        String path = CyWallStrings.str(48); // /vkey/appsvr/appsvr/v2/
+        String host = SxKeyStrings.str(47); // dck3.iov.changan.com.cn
+        String lic = SxKeyStrings.str(13);  // license-prod.sxkey
+        String path = SxKeyStrings.str(48); // /vkey/appsvr/appsvr/v2/
         if (host == null || host.isEmpty() || lic == null || lic.isEmpty()
                 || path == null || !path.startsWith("/") || !path.contains("appsvr")) {
             say("开通失败：so 内置串缺失");
@@ -145,29 +145,29 @@ public final class CloudKeyProvisioner {
         }
 
         int initRc = cy.init(ctx.getFilesDir().getAbsolutePath(), new ContextWrapper(ctx), lic);
-        say("CYWALLWrapperInit rc=0x" + Integer.toHexString(initRc));
+        say("SXCARKWrapperInit rc=0x" + Integer.toHexString(initRc));
         if (initRc == 0) {
             // 云端这条链路已经在本机把 native 引擎跑通了，等于替蓝牙链路做了一次成功的探针：
-            // 直接把结论写进 cywall_probe，让 BleEngine 也用同一套 native 引擎，
+            // 直接把结论写进 sxkey_probe，让 BleEngine 也用同一套 native 引擎，
             // 否则蓝牙侧会退回纯 Java 引擎、与下载时写入的钥匙材料对不上，认证必然失败。
             try {
-                ctx.getSharedPreferences("cywall_probe", Context.MODE_PRIVATE).edit()
+                ctx.getSharedPreferences("sxkey_probe", Context.MODE_PRIVATE).edit()
                         .putBoolean("ok", true).putLong("started", System.currentTimeMillis()).apply();
             } catch (Throwable ignored) { SxLog.quiet("CloudKeyProvisioner", ignored); }
         }
-        try { tls.initCyWall(ctx, lic); } catch (Throwable ignored) { SxLog.quiet("CloudKeyProvisioner", ignored); }
+        try { tls.initSxKey(ctx, lic); } catch (Throwable ignored) { SxLog.quiet("CloudKeyProvisioner", ignored); }
 
-        CyWallSetupResult setup;
+        SxCarkSetupResult setup;
         try { setup = tls.setup(); } catch (Throwable t) { setup = null; say("setup 异常: " + t); }
         String deviceId;
-        try { deviceId = cy.cywallId(); } catch (Throwable t) { deviceId = null; }
+        try { deviceId = cy.sxkeyId(); } catch (Throwable t) { deviceId = null; }
         if (deviceId == null) deviceId = "";
         say("设备身份: " + mask(deviceId) + " setup=" + setup);
 
         // 探测 mTLS 通道是否可用
         boolean connected = false;
         try {
-            ConnectionInfoObject probe = tls.tlsConnect("cywall3.iov.changan.com.cn", 443, 12000);
+            ConnectionInfoObject probe = tls.tlsConnect("sxkey3.iov.changan.com.cn", 443, 12000);
             if (probe != null && probe.getSocketDescriptor() >= 0) {
                 tls.tlsClose(probe.getSocketDescriptor());
             }
@@ -191,8 +191,8 @@ public final class CloudKeyProvisioner {
 
     // ---------- 通用 mTLS POST ----------
     private JSONObject post(String method, String body, String token) {
-        String host = CyWallStrings.str(47);
-        String path = CyWallStrings.str(48);
+        String host = SxKeyStrings.str(47);
+        String path = SxKeyStrings.str(48);
         int fd = -1;
         try {
             ConnectionInfoObject conn = tls.tlsConnect(host, 443, 15000);
@@ -307,13 +307,13 @@ public final class CloudKeyProvisioner {
         }
     }
 
-    private Reg registerSdk(String token, String cywallId) {
+    private Reg registerSdk(String token, String sxkeyId) {
         JSONObject body = new JSONObject();
         try {
             body.put("token", token);
-            body.put("cywallid", cywallId);
+            body.put("sxkeyid", sxkeyId);
             body.put("pubkey", "111");
-            body.put("appId", CyWallStrings.str(44));
+            body.put("appId", SxKeyStrings.str(44));
         } catch (Throwable t) { return null; }
         JSONObject r = post("registerSdk", body.toString(), null);
         if (r == null || r.optInt("code", -1) != 0) return null;
@@ -348,10 +348,10 @@ public final class CloudKeyProvisioner {
         return out;
     }
 
-    private KeyPack downloadOne(String cywallId, String reqId, String token) {
+    private KeyPack downloadOne(String sxkeyId, String reqId, String token) {
         JSONObject body = new JSONObject();
         try {
-            body.put("cywallid", cywallId);
+            body.put("sxkeyid", sxkeyId);
             body.put("reqid", reqId);
         } catch (Throwable t) { return null; }
         JSONObject r = post("reqVkDownload", body.toString(), token);
@@ -368,7 +368,7 @@ public final class CloudKeyProvisioner {
     /**
      * 从钥匙接口响应里提取车机 BLE MAC 并自动绑定为首选直连地址。
      * 车机广播的是未解析地址（01:00:00:xx），App 侧无法从广播推出可连接地址，
-     * 因此真实地址只能来自分配钥匙时的云端材料（与官方客户端同一来源）。
+     * 因此真实地址只能来自分配钥匙时的云端材料（与云端下发材料同一来源）。
      * 只有已绑定为空时才写入，不覆盖用户手动指定的地址。
      */
     private void harvestVehicleMac(JSONObject r, String where) {
@@ -386,13 +386,13 @@ public final class CloudKeyProvisioner {
         }
     }
 
-    /** 官方 yd0.b()：把对账拿到的 downloadIds 交给服务端过滤出真正未下载的钥匙 id。 */
-    private List<String> getNotDownloadVkeyInfo(String cywallId, List<String> downloadIds, String token) {
+    /** 云端对账接口：把对账拿到的 downloadIds 交给服务端过滤出真正未下载的钥匙 id。 */
+    private List<String> getNotDownloadVkeyInfo(String sxkeyId, List<String> downloadIds, String token) {
         JSONArray arr = new JSONArray();
         for (String id : downloadIds) arr.put(id);
         JSONObject body = new JSONObject();
         try {
-            body.put("cywallid", cywallId);
+            body.put("sxkeyid", sxkeyId);
             body.put("downloadIds", arr);
         } catch (Throwable t) { return downloadIds; }
         JSONObject r = post("getNotDownloadVkeyInfo", body.toString(), token);
@@ -432,21 +432,21 @@ public final class CloudKeyProvisioner {
         if (vin == null || vin.length() < 11) {
             return new Result(false, "缺少车架号，无法签发钥匙", null);
         }
-        if (!CyWallStrings.isNativeReady()) {
-            return new Result(false, "CyWall 原生库不可用（云端申请需要 ARM64 真机与 libcywall_wrapper.so）", null);
+        if (!SxKeyStrings.isNativeReady()) {
+            return new Result(false, "SxKey 原生库不可用（云端申请需要 ARM64 真机与 libsxcark_wrapper.so）", null);
         }
-        if (!DkCore.isLoaded()) {
-            return new Result(false, "协议库 libdkcore.so 不可用", null);
+        if (!SxCore.isLoaded()) {
+            return new Result(false, "协议库 libsxdk.so 不可用", null);
         }
 
         // 环境与 so 完整性检测（对应 envCheck & verifyLib）
         try {
-            int env = DkCore.INSTANCE.envCheck();
+            int env = SxCore.INSTANCE.envCheck();
             if ((env & 0x7) != 0) {
                 say("envCheck=" + env + "，跳过严格检测（调试环境）");
             }
             String libDir = ctx.getApplicationInfo().nativeLibraryDir;
-            int vf = DkCore.INSTANCE.verifyLib(libDir);
+            int vf = SxCore.INSTANCE.verifyLib(libDir);
             if (vf != 0) say("verifyLib=" + vf);
         } catch (Throwable t) {
             say("环境检测异常（忽略）: " + t);
@@ -456,10 +456,10 @@ public final class CloudKeyProvisioner {
             return new Result(false, "开通失败，请稍后重试", null);
         }
 
-        String cywallId;
-        try { cywallId = cy.cywallId(); } catch (Throwable t) { cywallId = null; }
-        if (cywallId != null && cywallId.isEmpty()) cywallId = null;
-        if (cywallId == null) {
+        String sxkeyId;
+        try { sxkeyId = cy.sxkeyId(); } catch (Throwable t) { sxkeyId = null; }
+        if (sxkeyId != null && sxkeyId.isEmpty()) sxkeyId = null;
+        if (sxkeyId == null) {
             say("设备身份未就绪，重建 store.db");
             try {
                 new File(ctx.getFilesDir(), "store.db").delete();
@@ -470,9 +470,9 @@ public final class CloudKeyProvisioner {
             if (!ensureTlsIdentity()) {
                 return new Result(false, "设备身份未就绪，请重试", null);
             }
-            try { cywallId = cy.cywallId(); } catch (Throwable t) { cywallId = null; }
+            try { sxkeyId = cy.sxkeyId(); } catch (Throwable t) { sxkeyId = null; }
         }
-        if (cywallId == null || cywallId.isEmpty()) {
+        if (sxkeyId == null || sxkeyId.isEmpty()) {
             return new Result(false, "设备身份未就绪，请重试", null);
         }
         if (!identityOk) {
@@ -480,7 +480,7 @@ public final class CloudKeyProvisioner {
         }
 
         say("① 注册设备");
-        Reg reg = registerSdk(token, cywallId);
+        Reg reg = registerSdk(token, sxkeyId);
         if (reg == null) {
             return new Result(false, lastServiceUnavailable ? "服务暂不可用，请稍后重试" : "注册失败，请稍后重试", null);
         }
@@ -494,7 +494,7 @@ public final class CloudKeyProvisioner {
             return new Result(false, "注册密钥装载失败", null);
         }
         try {
-            SecureStorageImpl.addSecureData("cywallid", cywallId);
+            SecureStorageImpl.addSecureData("sxkeyid", sxkeyId);
             SecureStorageImpl.addSecureData("pubkey", "111");
             SecureStorageImpl.addSecureData("privkey", reg.privKey);
             SecureStorageImpl.addSecureData("jwtToken", reg.jwt);
@@ -504,7 +504,7 @@ public final class CloudKeyProvisioner {
         // 对账：优先认领已有钥匙
         say("② 对账（认领已有钥匙）");
         try {
-            JSONObject chkBody = new JSONObject().put("cywallid", cywallId);
+            JSONObject chkBody = new JSONObject().put("sxkeyid", sxkeyId);
             JSONObject chk = post("reqVkUpdate", chkBody.toString(), reg.jwt);
             SxLog.d(TAG, "   [reqVkUpdate] " + (chk == null ? "null(无响应/解析失败)" : chk.toString()));
             if (chk == null || chk.optInt("code", -1) != 0) {
@@ -512,14 +512,14 @@ public final class CloudKeyProvisioner {
             } else {
                 List<String> downloads = jsonArray(chk, "downloadIds");
                 say("   待下载=" + downloads.size());
-                // 官方 yd0：先过滤出真正未下载的 id，再逐个 reqVkDownload 认领
+                // 云端对账：先过滤出真正未下载的 id，再逐个 reqVkDownload 认领
                 List<String> claimIds = downloads.isEmpty() ? downloads
-                        : getNotDownloadVkeyInfo(cywallId, downloads, reg.jwt);
+                        : getNotDownloadVkeyInfo(sxkeyId, downloads, reg.jwt);
                 say("   实际可认领=" + claimIds.size());
                 for (String rid : claimIds) {
-                    KeyPack kp = downloadOne(cywallId, rid, reg.jwt);
+                    KeyPack kp = downloadOne(sxkeyId, rid, reg.jwt);
                     if (kp == null) continue;
-                    String vk1 = buildChanVk1(reg, kp, cywallId);
+                    String vk1 = buildChanVk1(reg, kp, sxkeyId);
                     if (vk1 != null) {
                         say("④ 认领成功 krIndex=" + kp.krIndex);
                         return new Result(true, "已认领已有钥匙（krIndex=" + kp.krIndex + "）", vk1,
@@ -537,7 +537,7 @@ public final class CloudKeyProvisioner {
         if (spki == null) spki = new byte[0];
         long notBefore = System.currentTimeMillis() / 1000;
         long notAfter = notBefore + 0x12cc0300L;
-        byte[] csrBody = DkCore.INSTANCE.buildCsrBody(spki, token, reg.jwt, vin, notBefore, notAfter);
+        byte[] csrBody = SxCore.INSTANCE.buildCsrBody(spki, token, reg.jwt, vin, notBefore, notAfter);
         if (csrBody == null) return new Result(false, "开通失败，请稍后重试", null);
         byte[] digest;
         try { digest = MessageDigest.getInstance("SHA-256").digest(csrBody); }
@@ -545,14 +545,14 @@ public final class CloudKeyProvisioner {
         byte[] sig = null;
         try { sig = cy.rsaSign(digest, digest.length); } catch (Throwable ignored) { SxLog.quiet("CloudKeyProvisioner", ignored); }
         if (sig == null || sig.length < 0x40) return new Result(false, "签名失败", null);
-        byte[] wrapped = DkCore.INSTANCE.wrapCsr(csrBody, sig);
+        byte[] wrapped = SxCore.INSTANCE.wrapCsr(csrBody, sig);
         if (wrapped == null) return new Result(false, "开通失败，请稍后重试", null);
-        String csrHex = DkCore.INSTANCE.hexEncode(wrapped);
+        String csrHex = SxCore.INSTANCE.hexEncode(wrapped);
         if (csrHex == null) return new Result(false, "开通失败，请稍后重试", null);
 
         JSONObject reqBody = new JSONObject();
         try {
-            reqBody.put("cywallid", cywallId);
+            reqBody.put("sxkeyid", sxkeyId);
             reqBody.put("csr", csrHex);
             reqBody.put("authType", PERM_DOOR_WINDOW_TRUNK_ENGINE);
             reqBody.put("keyType", KEY_TYPE_OWNER);
@@ -566,7 +566,7 @@ public final class CloudKeyProvisioner {
         say("   [reqVkey] code=" + code + " validType=" + validType + " msg=" + rspMsg);
         harvestVehicleMac(reqResp, "钥匙申请");
         // 103 = OWNER_SHARE_ALL_AUTH、0x67 = 签发中，均为受理成功；
-        // validType=SMS 只是钥匙的认证方式标记，官方 App 下载钥匙并不需要短信验证码。
+        // validType=SMS 只是钥匙的认证方式标记，下载钥匙并不需要短信验证码。
         if (code != 0 && code != 0x67 && code != 103) {
             if (rspMsg.isEmpty()) rspMsg = String.valueOf(code);
             return new Result(false, "申请被拒绝（" + rspMsg + "）", null);
@@ -585,7 +585,7 @@ public final class CloudKeyProvisioner {
         for (int i = 1; i <= 30; i++) {
             JSONObject body = new JSONObject();
             try {
-                body.put("cywallid", cywallId);
+                body.put("sxkeyid", sxkeyId);
                 body.put("reqid", reqId);
             } catch (Throwable ignored) { SxLog.quiet("CloudKeyProvisioner", ignored); }
             JSONObject r = post("reqVkDownload", body.toString(), reg.jwt);
@@ -625,20 +625,20 @@ public final class CloudKeyProvisioner {
         if (kp.kcom.isEmpty() || kp.krIndex < 0 || kp.discval.isEmpty() || kp.sn().length() != 32) {
             return new Result(false, "下发的材料不完整", null);
         }
-        String vk1 = buildChanVk1(reg, kp, cywallId);
+        String vk1 = buildChanVk1(reg, kp, sxkeyId);
         if (vk1 == null) return new Result(false, "材料校验失败", null);
         say("⑤ 完成 krIndex=" + kp.krIndex + " sn=" + mask(kp.sn()));
         return new Result(true, "钥匙已开通（krIndex=" + kp.krIndex + "）", vk1,
                 validFromSec, validToSec);
     }
 
-    /** 组装 CHANVK1 的 9 段材料（we0 顺序：wrapkey|privkey|kcom|krindex|discval|sn|personId|cywallid|cert）。 */
-    private static String buildChanVk1(Reg reg, KeyPack kp, String cywallId) {
+    /** 组装 CHANVK1 的 9 段材料（we0 顺序：wrapkey|privkey|kcom|krindex|discval|sn|personId|sxkeyid|cert）。 */
+    private static String buildChanVk1(Reg reg, KeyPack kp, String sxkeyId) {
         String personId = reg.userHash == null || reg.userHash.isEmpty() ? "" : reg.userHash;
         String sn = kp.sn();
         return KeyStoreCodec.encodeChanVk1(
                 reg.wrapKey, reg.privKey, kp.kcom, String.valueOf(kp.krIndex),
-                kp.discval, sn, personId, cywallId, kp.cert);
+                kp.discval, sn, personId, sxkeyId, kp.cert);
     }
 
     private static byte[] hex(String s) {

@@ -2,7 +2,7 @@ package com.changan.carctrl.engine.protocol;
 
 import java.util.Locale;
 
-/** 字节/十六进制通用工具，统一原先分散在 BleEngine/BleGattClient/JavaCyWall/CloudKeyProvisioner 的重复实现。 */
+/** 字节/十六进制通用工具，统一原先分散在 BleEngine/BleGattClient/JavaSxKey/CloudKeyProvisioner 的重复实现。 */
 public final class ByteUtil {
     private ByteUtil() {
     }

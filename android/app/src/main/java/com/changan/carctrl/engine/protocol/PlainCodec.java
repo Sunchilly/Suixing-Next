@@ -1,7 +1,7 @@
 package com.changan.carctrl.engine.protocol;
 
 /**
- * 控制/心跳/明文指令编码（逐函数对应 libdkcore.so 的 DkCore 原生实现）。
+ * 控制/心跳/明文指令编码（逐函数对应引擎原生实现）。
  * 这些函数不经过 wrapFrame，返回纯明文负载。
  */
 public final class PlainCodec {
@@ -22,7 +22,7 @@ public final class PlainCodec {
         return 2;
     }
 
-    /** opCode(index): 与 DkCore.opCode 比对通过的 7 项操作码表，越界返回 0。 */
+    /** opCode(index): 与引擎操作码表比对通过的 7 项，越界返回 0。 */
     public static int opCode(int index) {
         if (index < 0 || index >= OPCODE_TABLE.length) {
             return 0;
@@ -108,7 +108,7 @@ public final class PlainCodec {
         return out;
     }
 
-    /** mcuActivate16(): 16 字节 = 05 0e | BE64(当前毫秒时间戳) | 'a' 'b' 'c' 'i' | 00 00。 */
+    /** 控制平面 16 字节负载 mcuActivate16(): 05 0e | BE64(当前毫秒时间戳) | 'a' 'b' 'c' 'i' | 00 00（业务链路已不使用，仅自检对照）。 */
     public static byte[] mcuActivate16() {
         return mcuActivate16(System.currentTimeMillis());
     }
@@ -132,6 +132,11 @@ public final class PlainCodec {
         byte[] out = new byte[16];
         putBe32(out, 12, v);
         return out;
+    }
+
+    /** controlIv0(): 16 字节全 0 的固定 IV（车端控制帧解密用固定 IV，不随帧序号变化）。 */
+    public static byte[] controlIv0() {
+        return new byte[16];
     }
 
     /** u2fTriggerTlv(byte[] data): data 长度 1..64；输出 0x93 | len | data。 */

@@ -3,7 +3,9 @@ package com.changan.carctrl.ui
 import com.changan.carctrl.SxLog
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,9 +23,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -120,6 +124,24 @@ fun SxApp() {
         ctrlMode = jstr(CarApi.bleStatus(ctx), "ctrlMode").ifEmpty { "cloud" }
     }
 
+    // 启动即主动申请蓝牙相关权限。缺权限时系统只会静默拒绝扫描/连接，
+    // 界面上表现为「附近没搜到车机」，用户完全看不出是权限问题，所以必须在这里主动弹。
+    var permBlocked by remember { mutableStateOf(false) }
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val ok = com.changan.carctrl.ble.BlePermissions.hasAll(ctx)
+        permBlocked = !ok
+        SxLog.i("Permissions", "申请结果=" + grants + " 蓝牙权限全授予=" + ok)
+    }
+    LaunchedEffect(Unit) {
+        val miss = sxMissingPerms(ctx)
+        if (miss.isNotEmpty()) {
+            permBlocked = true
+            permLauncher.launch(miss)
+        }
+    }
+
     // 启动静默检查更新：六小时内只查一次，命中新版本才弹窗
     LaunchedEffect(Unit) {
         if (System.currentTimeMillis() - SxUpdater.lastCheckAt(ctx) < 6L * 3600_000L) return@LaunchedEffect
@@ -198,6 +220,66 @@ fun SxApp() {
             currentCode = SxUpdater.currentCode(ctx),
             onDismiss = { updInfo = null }
         )
+    }
+
+    // 权限没给全就一直说明白，给两个出口：再申请一次 / 直接跳系统设置
+    if (permBlocked) {
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("需要蓝牙权限", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column {
+                    Text(
+                        "随行靠蓝牙直接连车：搜索附近车辆、判断靠近与离开、下发开锁上锁与升降窗指令，全部依赖「附近设备」权限。",
+                        fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(9.dp))
+                    Text(
+                        "请在系统弹窗里选择「允许」。如果点下面按钮后没有任何弹窗，说明之前被永久拒绝，只能到系统设置里把「附近设备」打开，再回到随行。",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val miss = sxMissingPerms(ctx)
+                    if (miss.isEmpty()) permBlocked = false else permLauncher.launch(miss)
+                }) { Text("申请权限") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sxOpenAppSettings(ctx) }) { Text("打开系统设置") }
+            }
+        )
+    }
+}
+
+/** 当前缺失、且值得主动申请的权限：附近设备（扫描/连接）、定位（部分机型扫描仍要）、通知（前台服务可见） */
+private fun sxMissingPerms(ctx: android.content.Context): Array<String> {
+    val out = mutableListOf<String>()
+    fun deny(p: String) = ctx.checkSelfPermission(p) != android.content.pm.PackageManager.PERMISSION_GRANTED
+    if (android.os.Build.VERSION.SDK_INT >= 31) {
+        if (deny(android.Manifest.permission.BLUETOOTH_SCAN)) out += android.Manifest.permission.BLUETOOTH_SCAN
+        if (deny(android.Manifest.permission.BLUETOOTH_CONNECT)) out += android.Manifest.permission.BLUETOOTH_CONNECT
+    } else if (deny(android.Manifest.permission.ACCESS_FINE_LOCATION)) {
+        out += android.Manifest.permission.ACCESS_FINE_LOCATION
+    }
+    if (android.os.Build.VERSION.SDK_INT >= 33
+        && deny("android.permission.POST_NOTIFICATIONS")) {
+        out += "android.permission.POST_NOTIFICATIONS"
+    }
+    return out.toTypedArray()
+}
+
+/** 跳到本应用的系统设置页（权限被永久拒绝时唯一的手动出口） */
+private fun sxOpenAppSettings(ctx: android.content.Context) {
+    try {
+        ctx.startActivity(
+            android.content.Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.parse("package:" + ctx.packageName)
+            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (_: Throwable) {
     }
 }
 

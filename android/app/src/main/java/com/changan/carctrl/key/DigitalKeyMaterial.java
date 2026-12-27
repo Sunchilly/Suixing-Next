@@ -4,12 +4,12 @@ import android.util.Base64;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
-/* loaded from: C:\Users\Administrator\WorkBuddy\2026-12-15-10-30-09\work\restore\v184_dex\classes.dex */
+
 public final class DigitalKeyMaterial {
     private static final int FIELD_COUNT = 9;
     public static final String PREFIX = "CHANVK1:";
     public final String certificate;
-    public final String cyWallId;
+    public final String sxKeyId;
     public final String discoveryValue;
     public final String kcom;
     public final int krIndex;
@@ -26,7 +26,7 @@ public final class DigitalKeyMaterial {
         this.discoveryValue = str4;
         this.serialNumber = str5;
         this.personId = str6;
-        this.cyWallId = str7;
+        this.sxKeyId = str7;
         this.certificate = str8;
     }
 
@@ -69,11 +69,11 @@ public final class DigitalKeyMaterial {
     }
 
     public boolean isValid() {
-        return (this.wrapKey.isEmpty() || this.kcom.isEmpty() || this.krIndex < 0 || this.discoveryValue.isEmpty() || this.serialNumber.isEmpty() || this.personId.isEmpty() || this.cyWallId.isEmpty()) ? false : true;
+        return (this.wrapKey.isEmpty() || this.kcom.isEmpty() || this.krIndex < 0 || this.discoveryValue.isEmpty() || this.serialNumber.isEmpty() || this.personId.isEmpty() || this.sxKeyId.isEmpty()) ? false : true;
     }
 
     public String toChanVk1() {
-        return PREFIX + Base64.encodeToString(StrJoin.of("|", this.wrapKey, this.privateKey, this.kcom, String.valueOf(this.krIndex), this.discoveryValue, this.serialNumber, this.personId, this.cyWallId, this.certificate).getBytes(StandardCharsets.UTF_8), 2);
+        return PREFIX + Base64.encodeToString(StrJoin.of("|", this.wrapKey, this.privateKey, this.kcom, String.valueOf(this.krIndex), this.discoveryValue, this.serialNumber, this.personId, this.sxKeyId, this.certificate).getBytes(StandardCharsets.UTF_8), 2);
     }
 
     public String maskedSummary() {
@@ -85,17 +85,17 @@ public final class DigitalKeyMaterial {
         return "钥匙索引 " + this.krIndex + " · 序号 " + str;
     }
 
-    public String maskedCyWallId() {
-        if (this.cyWallId.length() <= 8) {
+    public String maskedSxKeyId() {
+        if (this.sxKeyId.length() <= 8) {
             return "********";
         }
-        String substring = this.cyWallId.substring(0, 4);
-        String str = this.cyWallId;
+        String substring = this.sxKeyId.substring(0, 4);
+        String str = this.sxKeyId;
         return substring + "********" + str.substring(str.length() - 4);
     }
 
     public String toString() {
-        return "DigitalKeyMaterial{krIndex=" + this.krIndex + ", serialNumber=" + maskMiddle(this.serialNumber) + ", cyWallId=" + maskMiddle(this.cyWallId) + ", hasCertificate=" + (!this.certificate.isEmpty()) + "}";
+        return "DigitalKeyMaterial{krIndex=" + this.krIndex + ", serialNumber=" + maskMiddle(this.serialNumber) + ", sxKeyId=" + maskMiddle(this.sxKeyId) + ", hasCertificate=" + (!this.certificate.isEmpty()) + "}";
     }
 
     private static String maskMiddle(String str) {

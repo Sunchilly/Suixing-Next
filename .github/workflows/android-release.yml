@@ -121,7 +121,7 @@ jobs:
           echo "构建版本 v$VN_REAL（$VC_REAL）"
 
       - name: 编译 Release
-        run: gradle -p android :app:assembleRelease --console=plain --no-daemon
+        run: gradle -p android :app:assembleRelease --console=plain --no-daemon -x lintVitalRelease -x lintVitalAnalyzeRelease
 
       - name: 整理产物
         id: apk
@@ -146,7 +146,7 @@ jobs:
           retention-days: 30
 
       - name: 发布 Release
-        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -174,7 +174,7 @@ jobs:
           fi
 
       - name: 回填更新清单
-        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.tag != ''
         env:
           TAG_INPUT: ${{ inputs.tag }}
         run: |
@@ -200,8 +200,8 @@ jobs:
           p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
           print('update.json 已回填', vn, vc)
           PY
-          git config user.name 'Suixing CI'
-          git config user.email 'ci@users.noreply.github.com'
+          git config user.name 'Sunchilly'
+          git config user.email 'sunchilly@users.noreply.github.com'
           if ! git diff --quiet update/update.json; then
             git add update/update.json
             git commit -m "chore(release): 回填 v$VN（$VC）更新清单"

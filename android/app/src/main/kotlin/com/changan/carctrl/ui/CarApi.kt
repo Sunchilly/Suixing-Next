@@ -91,6 +91,12 @@ object CarApi {
     /** 从本账号云端车辆/钥匙接口里找车机 BLE MAC 候选（找不到返回空）。 */
     suspend fun bleCloudProbe(ctx: Context): JSONObject = call(ctx, "bleCloudProbe")
 
+    /** 远程解锁唤醒整车，趁车机重新广播的窗口长扫一轮，列出附近所有广播设备。 */
+    suspend fun bleWarmDiscover(ctx: Context): JSONObject = call(ctx, "bleWarmDiscover")
+
+    /** 与附近车机做一次系统蓝牙配对：拿到 IRK 后待机随机地址才能解析成固定地址。 */
+    suspend fun blePairVehicle(ctx: Context): JSONObject = call(ctx, "blePairVehicle")
+
     suspend fun setAutoUnlock(ctx: Context, on: Boolean): JSONObject =
         call(ctx, "bleAutoUnlock", JSONObject().put("enable", on))
 

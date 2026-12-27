@@ -3,8 +3,8 @@
 ## 红线（不可违反）
 
 1. **APK 永不内置数字钥匙**。早期版本曾出现 `assets/chan_key.txt` 明文 `CHANVK1`，等于「分享 APK = 交出车钥匙」，已物理删除；Gradle 打包与 `.gitignore` 均排除 `chan_key*` / `*.vk1` / `session_seed.json`。钥匙只能通过云端 mTLS 签发下载到本机，并存入 Android Keystore AES-GCM 加密存储。
-2. **任何凭证不入库**：账号 token、refresh_token、手机号、控车码 PIN、`CHANVK1` 钥匙串、真实车况快照、`*.cywall` 许可、`*.jks` 签名密钥、`.env`。
-3. **私有二进制与凭证分开对待**：`local/native/libs/` 的原生库与 `local/native/assets/*.cywall` 是运行必需件，按 `.gitignore` 白名单入库以便他人可构建；签名密钥（`local/signing/`）、应用凭证（`local/keys/`）与 SDK 一律不入库。第三方二进制源码不在本仓库，仅按 JNI 约定的门面类公开。
+2. **任何凭证不入库**：账号 token、refresh_token、手机号、控车码 PIN、`CHANVK1` 钥匙串、真实车况快照、`*.sxkey` 许可、`*.jks` 签名密钥、`.env`。
+3. **私有二进制与凭证分开对待**：`local/native/libs/` 的原生库与 `local/native/assets/*.sxkey` 是运行必需件，按 `.gitignore` 白名单入库以便他人可构建；签名密钥（`local/signing/`）、应用凭证（`local/keys/`）与 SDK 一律不入库。原生二进制按 JNI 约定只对外暴露门面类。
 
 ## Git 防线
 
@@ -13,7 +13,7 @@
 ```powershell
 git add -A
 # 检查暂存区是否含敏感文件名
-git diff --cached --name-only | Select-String -Pattern 'chan_key|\.vk1|\.jks|\.cywall|\.so$|session\.json|carstatus_raw|local/'
+git diff --cached --name-only | Select-String -Pattern 'chan_key|\.vk1|\.jks|\.sxkey|\.so$|session\.json|carstatus_raw|local/'
 # 检查内容
 git grep -nE 'CHANVK1:[A-Za-z0-9]|access_token|client_secret' --cached
 ```

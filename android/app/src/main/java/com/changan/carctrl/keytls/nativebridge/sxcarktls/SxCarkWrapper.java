@@ -1,26 +1,26 @@
 /**
- * CyWall TLS 门面：按原生库 RegisterNatives 约定的全限定类名与签名做 JNI 绑定声明。
+ * SxKey TLS 门面：按原生库 RegisterNatives 约定的全限定类名与签名做 JNI 绑定声明。
  * ------------------------------------------------------------
  * 本类只承载 JNI 方法签名与少量值对象；TLS 握手、密钥协商与证书校验全部在
- * libcywall_wrapper.so 内完成，本仓库不包含该原生库。
+ * libsxcark_wrapper.so 内完成，本仓库不包含该原生库。
  * 类名与包名由原生侧按全限定名绑定，改动会导致运行期绑定失败，请勿重命名。
  */
-package com.changan.carctrl.keytls.nativebridge.cywalltls;
+package com.changan.carctrl.keytls.nativebridge.sxcarktls;
 
 import android.content.Context;
 import android.content.ContextWrapper;
-import com.changan.carctrl.keytls.nativebridge.cywalltls.tls.ConnectionInfoObject;
+import com.changan.carctrl.keytls.nativebridge.sxcarktls.tls.ConnectionInfoObject;
 
-public final class CyWallWrapper {
-    public static final int CYWALL_SUCCESS = 0;
-    private static final CyWallWrapper mInstance = new CyWallWrapper();
+public final class SxCarkWrapper {
+    public static final int SXKey_SUCCESS = 0;
+    private static final SxCarkWrapper mInstance = new SxCarkWrapper();
 
-    public static synchronized CyWallWrapper getInstance() {
-        CyWallWrapper cyWallWrapper;
-        synchronized (CyWallWrapper.class) {
-            cyWallWrapper = mInstance;
+    public static synchronized SxCarkWrapper getInstance() {
+        SxCarkWrapper sxKeyWrapper;
+        synchronized (SxCarkWrapper.class) {
+            sxKeyWrapper = mInstance;
         }
-        return cyWallWrapper;
+        return sxKeyWrapper;
     }
 
     public native String[] getSupportedTlsCipherSuites();
@@ -29,7 +29,7 @@ public final class CyWallWrapper {
 
     public native String getTlsConnectionProtocol(int i);
 
-    public int initCyWall(Context context, String str) {
+    public int initSxKey(Context context, String str) {
         return initialize(new ContextWrapper(context), context.getFilesDir().getAbsolutePath(), str);
     }
 
@@ -43,7 +43,7 @@ public final class CyWallWrapper {
 
     public native int reset();
 
-    public native CyWallSetupResult setup();
+    public native SxCarkSetupResult setup();
 
     public native int tlsClose(int i);
 

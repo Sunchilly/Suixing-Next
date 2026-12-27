@@ -45,7 +45,7 @@ object SxPrefs {
             .putString("plate", s.trim().take(8)).apply()
     }
 
-    /** 控车码：原厂 App 里设置的 4~6 位数字，云端控车时随指令一起校验 */
+    /** 控车码：车主在车机或客户端设置的 4~6 位数字，云端控车时随指令一起校验 */
     fun pin(ctx: Context): String =
         ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).getString("pin", "").orEmpty()
 

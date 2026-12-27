@@ -337,13 +337,16 @@ public class ApiBridge {
                 case "bleClearMac": return BleBridge.clearMac(ctx).toString();
                 case "bleAutoBind": return BleBridge.startAutoBind(ctx).toString();
                 case "bleCloudProbe": return cloudBleProbe().toString();
+                case "bleWarmDiscover": return warmDiscover().toString();
+                // 与车机做一次系统配对：换 IRK，换来待机 RPA 能被解析成固定地址
+                case "blePairVehicle": return pairVehicle().toString();
                 // 长效连接状态：链路是否在、RSSI、连接/断开次数、最近事件（诊断用）
                 case "bleLink": return com.changan.carctrl.ble.NearUnlockService.linkStatus(ctx).toString();
             case "v2Status": return V2Bridge.status(ctx).toString();
             case "v2Provision": return V2Bridge.provision(ctx).toString();
             case "v2Presence": return V2Bridge.presence(ctx, p.optBoolean("enable", false)).toString();
             case "v2Clear": return V2Bridge.clear(ctx).toString();
-            // 车况统一入口：本地有开放平台凭证就先读它，没有就走原厂 app2
+            // 车况统一入口：本地有开放平台凭证就先读它，没有就走云端主通道
             case "statusSmart": return statusSmart(p).toString();
             // 开放平台网关（扫码 OAuth 凭证直连）：车况 / 控车
             case "oaStatus": return openApiStatus().toString();
@@ -380,7 +383,7 @@ public class ApiBridge {
                 JSONObject o = new JSONObject();
                 for (int i = 0; i < 90; i++) {
                     try {
-                        String s = com.changan.carctrl.keys.core.DkCore.INSTANCE.str(i);
+                        String s = com.changan.carctrl.keys.core.SxCore.INSTANCE.str(i);
                         o.put("s" + i, s == null ? "" : s);
                         SxLog.i("dkDump", i + " => " + s);
                     } catch (Throwable ignored) { SxLog.quiet("ApiBridge", ignored); }
@@ -433,7 +436,7 @@ public class ApiBridge {
                 case "loginAll": return loginAll(p).toString();
                 case "cyProvision": {
                     // 走完整链路：对账 → 无可认领则申请（按车主全量授权位提交）→ 轮询下载 → 本地导入。
-                    // 之前这里只调 CyWallCloud.provision（只会认领已有钥匙），云端没钥匙时永远 downloadIds=0。
+                    // 之前这里只调 SxKeyCloud.provision（只会认领已有钥匙），云端没钥匙时永远 downloadIds=0。
                     String gate = wylGate();
                     return (gate.isEmpty() ? BleBridge.cloudProvision(ctx)
                             : new JSONObject().put("ok", false).put("msg", gate)).toString();
@@ -498,7 +501,7 @@ public class ApiBridge {
         return request(BASE + "/api/sms/sendAuthcode", "POST", form(f));
     }
 
-    /** 腕有引力车控登录（v2）：返回 data.token，CyWall registerSdk 认这个 token。 */
+    /** 腕有引力车控登录（v2）：返回 data.token，SxKey registerSdk 认这个 token。 */
     private JSONObject wylLogin(String phone, String code) throws Exception {
         JSONObject f = new JSONObject()
             .put("phone", phone)
@@ -617,6 +620,10 @@ public class ApiBridge {
         }
         if (app2 != null) out.put("cars", app2.opt("cars"));
         SxLog.i(TAG, "loginAll => app2=" + app2Ok + " wyl=" + wylOk);
+        // 登录态建立后做一次设备登记（已登记过则云端直接回成功，不重复写）
+        if (app2Ok || wylOk) {
+            try { out.put("device", deviceSync()); } catch (Exception ignore) { SxLog.quiet(TAG, ignore); }
+        }
         return out;
     }
 
@@ -686,8 +693,62 @@ public class ApiBridge {
         return o;
     }
 
-    private JSONObject logout() throws Exception {
-        // 保留控车通道偏好：退出登录不应把用户选好的「蓝牙钥匙/云端」通道悄悄改回云端
+    /** 与附近车机做一次系统配对（换 IRK），成功后待机 RPA 才能解析成固定地址。 */
+    private JSONObject pairVehicle() throws Exception {
+        JSONObject o = new JSONObject();
+        try {
+            String r = com.changan.carctrl.ble.BleScanner.pairNearbyVehicle(ctx, 15000L, 25000L);
+            SxLog.i(TAG, "配对车机：" + r);
+            o.put("ok", r.contains("配对成功") || r.contains("已配对"));
+            o.put("msg", r);
+        } catch (Throwable t) {
+            SxLog.w(TAG, "配对车机异常", t);
+            o.put("ok", false).put("msg", "配对异常：" + t);
+        }
+        return o;
+    }
+
+    /**
+     * 唤醒后定向发现：先打车端预热（只唤醒 T-BOX，不解锁、不点火、不需控车码），
+     * 再趁车机重新开广播的窗口做一轮长扫描，把附近所有广播列出来供人挑本车。
+     */
+    private JSONObject warmDiscover() throws Exception {
+        JSONObject o = new JSONObject();
+        String tk = token();
+        String cid = carId();
+        if (tk.isEmpty() || cid.isEmpty()) return o.put("ok", false).put("error", "未登录");
+        boolean woke = false;
+        String wakeMsg = "";
+        try {
+            JSONObject w = request(BASE + "/app2/api/control/pre-wakeup?token=" + enc(tk)
+                    + "&carId=" + enc(cid), "POST", "");
+            woke = w.optInt("code", -1) == 0;
+            wakeMsg = w.optString("msg", "");
+            SxLog.i(TAG, "pre-wakeup code=" + w.optInt("code", -1) + " msg=" + wakeMsg);
+            o.put("wake", w);
+        } catch (Exception e) {
+            wakeMsg = String.valueOf(e.getMessage());
+            SxLog.w(TAG, "pre-wakeup failed", e);
+        }
+        o.put("wakeOk", woke).put("wakeMsg", wakeMsg);
+        // 车机蓝牙从被唤醒到开广播有几秒延迟，等一会儿再扫，扫 45 秒覆盖低频广播
+        Thread.sleep(8000L);
+        org.json.JSONArray devs = com.changan.carctrl.ble.BleScanner.rawList(ctx, 45000L);
+        SxLog.i(TAG, "唤醒发现结果 " + devs);
+        o.put("devices", devs);
+        int veh = 0;
+        for (int i = 0; i < devs.length(); i++) {
+            org.json.JSONObject d = devs.optJSONObject(i);
+            if (d != null && d.optBoolean("vehicle", false)) veh++;
+        }
+        o.put("vehicleCount", veh);
+        o.put("ok", true);
+        o.put("msg", (woke ? "已联网唤醒" : "唤醒未确认（" + wakeMsg + "）")
+                + "，扫到 " + devs.length() + " 台设备，其中带车机特征 " + veh + " 台");
+        return o;
+    }
+
+    private JSONObject logout() throws Exception {        // 保留控车通道偏好：退出登录不应把用户选好的「蓝牙钥匙/云端」通道悄悄改回云端
         String mode = sp.getString("ctrl_mode", "cloud");
         sp.edit().clear().putBoolean("seeded", true).putString("ctrl_mode", mode).apply();
         return new JSONObject().put("ok", true);
@@ -836,7 +897,7 @@ public class ApiBridge {
     }
 
     /**
-     * 车况统一入口：有扫码授权先读开放平台；结构不认识或失败才回退原厂 app2（原逻辑不动）。
+     * 车况统一入口：有扫码授权先读开放平台；结构不认识或失败才回退云端主通道（原逻辑不动）。
      * 这样只扫码、没做短信登录的用户也能看车况；字段不认识时不会把页面刷成空白。
      */
     private JSONObject statusSmart(JSONObject p) throws Exception {
@@ -890,7 +951,7 @@ public class ApiBridge {
 
     /**
      * 控车统一入口：有扫码授权就走开放平台（不需要控车码、不需要短信 token）；
-     * 开放平台没下发成功才回退原厂 app2 通道（带控车码那条）。
+     * 开放平台没下发成功才回退云端主通道 通道（带控车码那条）。
      * 关键：只要开放平台已返回 taskId（指令已下发），绝不回退，避免同一指令下发两次。
      */
     private JSONObject controlSmart(JSONObject p) throws Exception {
@@ -917,10 +978,35 @@ public class ApiBridge {
             JSONObject resp = oa.optJSONObject("resp");
             boolean dispatched = resp != null && !resp.optString("taskId", "").isEmpty();
             if (dispatched) return oa.put("channel", "openapi");   // 已下发：不二次下发
-            SxLog.w(TAG, "开放平台未下发，回退原厂通道：" + oa.optString("error", oa.optString("msg", "")));
+            SxLog.w(TAG, "开放平台未下发，回退云端主通道：" + oa.optString("error", oa.optString("msg", "")));
         }
         JSONObject out = exec(p);
         out.put("channel", "app2");
+        return out;
+    }
+
+    /**
+     * 设备上报：首次登录后向云端登记本机，云端按账号维度返回一条设备记录。
+     * check 返回「尚未上传设备信息」时才 upload；已登记过直接跳过。失败静默，不影响任何功能。
+     */
+    JSONObject deviceSync() {
+        JSONObject out = new JSONObject();
+        try {
+            String tk = token();
+            String cid = carId();
+            if (tk.isEmpty() || cid.isEmpty()) return out.put("ok", false).put("msg", "未登录");
+            // 云端 check 恒返回「尚未上传设备信息」，不能当判据；本机只上报一次，
+            // 避免每次登录都改写云端那条设备记录（upload 会整体重写 extra 字段）。
+            if (sp.getBoolean("device_reported", false)) return out.put("ok", true).put("skipped", true);
+            JSONObject up = request(BASE + "/app2/api/device/upload?token=" + enc(tk), "POST", "type=0");
+            boolean ok = up.optInt("code", -1) == 0;
+            if (ok) sp.edit().putBoolean("device_reported", true).apply();
+            out.put("uploaded", ok);
+            SxLog.i(TAG, "device upload code=" + up.optInt("code", -1));
+            out.put("ok", true);
+        } catch (Exception e) {
+            SxLog.w(TAG, "deviceSync failed", e);
+        }
         return out;
     }
 
@@ -944,6 +1030,13 @@ public class ApiBridge {
             } catch (Exception e) {
                 SxLog.w(TAG, "pre-lock car status check failed, will proceed", e);
             }
+        }
+
+        // 0. 控车前唤醒车端 T-BOX：官方下发前先打这一枪，失败不阻断主流程
+        try {
+            request(BASE + "/app2/api/control/pre-wakeup?token=" + enc(tk) + "&carId=" + enc(cid), "POST", "");
+        } catch (Exception e) {
+            SxLog.w(TAG, "pre-wakeup failed, continue", e);
         }
 
         // 1. pinVerifyCode
@@ -975,7 +1068,7 @@ public class ApiBridge {
             .put("wifiPassword", "");
         String s = encryptCmd(plain, pubB64);
 
-        // 4. 执行（空调等指令附带额外参数，官方 App 以 &key=value 拼在 URL 上）
+        // 4. 执行（空调等指令附带额外参数，云端以 &key=value 拼在 URL 上）
         JSONObject exf = new JSONObject().put("carId", cid).put("token", tk)
             .put("isNev", "0").put("s", s);
         JSONObject extra = p.optJSONObject("params");
@@ -1310,7 +1403,7 @@ public class ApiBridge {
         if (v == null) o.put(k, JSONObject.NULL); else o.put(k, v);
     }
 
-    /** 官方车辆体检：仅取页面使用的 getCheckResult + getCheckList（2 个并发请求，替代原先 4 个） */
+    /** 车辆体检：仅取页面使用的 getCheckResult + getCheckList（2 个并发请求，替代原先 4 个） */
     private JSONObject carcheck(JSONObject p) throws Exception {
         if (token().isEmpty() || carId().isEmpty()) throw new Exception("请先登录并选择车辆");
         final String f = form(new JSONObject()

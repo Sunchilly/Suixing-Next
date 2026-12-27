@@ -88,6 +88,7 @@ public final class V2Protocol {
     }
 
     public static String createNonce() {
+        // 服务端校验 nonce 必须为 16 位字符（8 字节随机数的 hex）
         byte[] raw = new byte[8];
         RNG.nextBytes(raw);
         return V2Crypto.bytesToHex(raw, true);
@@ -124,8 +125,14 @@ public final class V2Protocol {
         for (Map.Entry<String, Object> e : map.entrySet()) {
             if (!first) sb.append(',');
             first = false;
-            sb.append('"').append(escapeJson(e.getKey())).append("\":\"");
-            sb.append(escapeJson(String.valueOf(e.getValue()))).append('"');
+            sb.append('"').append(escapeJson(e.getKey())).append("\":");
+            String v = String.valueOf(e.getValue());
+            if (v.length() > 1 && v.charAt(0) == '{' && v.charAt(v.length() - 1) == '}') {
+                // 嵌套对象（如 deviceInfo）原样内联，避免被二次编码成字符串
+                sb.append(v);
+            } else {
+                sb.append('"').append(escapeJson(v)).append('"');
+            }
         }
         return sb.append('}').toString();
     }

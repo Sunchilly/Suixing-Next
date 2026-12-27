@@ -57,7 +57,7 @@ fun MaintPage() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SxCard {
-            SxSectionTitle("官方体检", if (loading) "云端检测中…" else jstr(res, "checkTime"))
+            SxSectionTitle("云端体检", if (loading) "云端检测中…" else jstr(res, "checkTime"))
             Spacer(Modifier.height(8.dp))
             if (res == null) {
                 Text(

@@ -3,7 +3,7 @@ package com.changan.carctrl.engine.protocol;
 import java.util.Arrays;
 
 /**
- * BLE 帧编解码（逐函数对应 libdkcore.so 的 DkCore 原生实现）。
+ * BLE 帧编解码（逐函数对应引擎原生实现）。
  *
  * 所有 frame* 方法最终都走 wrapFrame：外层包 = 55 AA | seq | len(2,BE) | tag(2,BE) | inner | crc16(LE)。
  * 与原 so 比对时注意：seq 是全局递增状态，初始值 0x21，每次 wrapFrame 自增；比对前两端都要 resetSeq()。
@@ -12,7 +12,7 @@ public final class FrameCodec {
     private static final Object SEQ_LOCK = new Object();
     private static int seq = 0x21;
 
-    // 常量表（来自 libdkcore.so .rodata）
+    // 常量表（来自 libsxdk.so .rodata）
     private static final byte[] SELECT_AID = {
             0x04, 0x00, 0x0a, (byte) 0xd2, 0x76, 0x00, 0x01, 0x18, 0x53, 0x47, 0x41, 0x00, 0x01
     };
@@ -21,7 +21,7 @@ public final class FrameCodec {
     private FrameCodec() {
     }
 
-    /** 重置帧序号为 0x21（对应 DkCore.resetSeq）。 */
+    /** 重置帧序号为 0x21（对应引擎帧序号重置）。 */
     public static void resetSeq() {
         synchronized (SEQ_LOCK) {
             seq = 0x21;
@@ -136,9 +136,10 @@ public final class FrameCodec {
     }
 
     /**
-     * 官方 SDK 的 MCU 激活负载（对应 native `mcuActivate16()`，16 字节）：
+     * 控制平面 16 字节负载（对应 native `mcuActivate16()`，05 0E 前缀）：
      * 05 0E | 毫秒时间戳(8, BE) | 61 62 63 69("abci") | 00 00。
-     * 实际发送要用 {@link #frameHeartbeat(byte[])} 包一层（二者外层 tag 相同 0x2A23）。
+     * 历史版本曾把它当作认证后的必发帧，实测车机侧不认这一帧，业务流程已不再发送；
+     * 保留构造仅为与 native 函数做结构对照（自检用），外层需用 {@link #frameHeartbeat(byte[])} 包一层。
      */
     public static byte[] mcuActivate16() {
         byte[] p = new byte[16];
@@ -153,7 +154,7 @@ public final class FrameCodec {
     }
 
     /**
-     * 官方 SDK 的心跳负载（对应 native `heartbeat16(a,b,c)`，16 字节）：
+     * 心跳负载（对应 native `heartbeat16(a,b,c)`，16 字节）：
      * 01 0E | 毫秒时间戳(8, BE) | 01 01 | a b c | 00。
      */
     public static byte[] heartbeat16(int a, int b, int c) {

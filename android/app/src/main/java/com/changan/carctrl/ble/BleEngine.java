@@ -6,7 +6,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
 
-import com.changan.carctrl.engine.cywall.CyWall;
+import com.changan.carctrl.engine.sxkey.SxKey;
 import com.changan.carctrl.engine.protocol.FrameCodec;
 import com.changan.carctrl.engine.protocol.PlainCodec;
 import com.changan.carctrl.key.DigitalKeyMaterial;
@@ -18,11 +18,17 @@ import java.util.Arrays;
 
 /**
  * 纯 Java 控车会话引擎：建链、认证、证书写入、指令下发。
- * 只调用本仓库的协议层与 CyWall 门面。
+ * 只调用本仓库的协议层与 SxKey 门面。
  */
 public final class BleEngine {
     private static final String TAG = "BleEngine";
     private static final long SESSION_TTL_MS = BleTimeouts.SESSION_TTL_MS;
+    /**
+     * SELECT AID 之后到下发 AUTH 之间的就绪等待（毫秒）。
+     * 车机选卡后需要一小段准备时间：紧接着发 AUTH 会被直接判 0x6982（安全状态不满足），
+     * 静默等约 2.5 秒再发可稳定通过（真机连测 2/2）。
+     */
+    private static final long AUTH_SETTLE_MS = 2500L;
     /** 单次控车总超时：超过立即中止并提示（超时阻断），避免界面长时间无反馈。 */
     public static final long COMMAND_TIMEOUT_MS = BleTimeouts.COMMAND_MS;
     /** 单次建链超时上限（含已记住地址直连 / 扫描 / 系统候选 / 认证）。 */
@@ -39,8 +45,10 @@ public final class BleEngine {
     private static final long RETRY_DELAY_MS = BleTimeouts.RETRY_DELAY_MS;
     /** 引擎日志缓冲上限（字符），防止后台长效连接长期运行时无限增长。 */
     private static final int LOG_MAX_CHARS = 64 * 1024;
-    /** 官方 SDK 心跳间隔（秒）：认证后按此节奏发 0x0E/0x01 心跳，避免 MCU 侧会话被判空闲。 */
+    /** 心跳间隔（秒）：认证后按此节奏发 0x0E/0x01 心跳，避免 MCU 侧会话被判空闲。 */
     private static final long HEARTBEAT_INTERVAL_MS = 12_000L;
+    /** 调试开关：认证后穷举控制平面帧形态（定位 IV / MAC 规则），已定案：mode=2 + 全0 IV，置回 false。 */
+    private static final boolean PROBE_CONTROL = false;
     private long lastHeartbeatAt;
     private String lastHeartbeatMsg = "";
 
@@ -81,6 +89,9 @@ public final class BleEngine {
     private final Context ctx;
     private BleGattClient client;
     private Session session;
+    /** 功能设置帧变体轮换序号：每次认证成功换下一个变体，连四次覆盖 v0~v3。 */
+    private static final java.util.concurrent.atomic.AtomicInteger SETTING_VARIANT_SEQ =
+            new java.util.concurrent.atomic.AtomicInteger(0);
     private final StringBuilder log = new StringBuilder();
     private volatile String state = "idle";      // idle / connecting / connected
     private volatile String lastResult = "";     // ok / timeout / failed
@@ -228,11 +239,11 @@ public final class BleEngine {
         }
     }
 
-    /** 准备 CyWall 引擎并把钥匙材料写入安全存储。 */
+    /** 准备 SxKey 引擎并把钥匙材料写入安全存储。 */
     public boolean prepare(DigitalKeyMaterial m) {
-        CyWall cy = CyWall.get(ctx);
+        SxKey cy = SxKey.get(ctx);
         int rc = cy.init(null, log);
-        log("CyWall 引擎=" + cy.backend() + " init rc=" + rc);
+        log("SxKey 引擎=" + cy.backend() + " init rc=" + rc);
         if (m == null) {
             log("未安装数字钥匙");
             return false;
@@ -250,7 +261,7 @@ public final class BleEngine {
             if (kcom != null && kcom.length > 0) {
                 log("saveKcom=" + cy.saveKcom(kcom, kcom.length, m.krIndex));
             }
-            cy.storageWrite("cywallId", m.cyWallId);
+            cy.storageWrite("sxkeyId", m.sxKeyId);
             return true;
         } catch (Throwable t) {
             log("钥匙写入异常 " + t);
@@ -340,7 +351,7 @@ public final class BleEngine {
             }
         } catch (Throwable ignored) { SxLog.quiet("BleEngine", ignored); }
 
-        // 2c) 系统蓝牙已配对车机候选：来自 Android 系统配对表（非硬编码，与官方 App 的
+        // 2c) 系统蓝牙已配对车机候选：来自 Android 系统配对表（非硬编码，与本应用的
         // DeviceAddress 过滤来源一致），优先直连验证，保证「干脆利落」且不受 MIUI 扫描限制。
         java.util.List<BleScanner.Hit> pairedCandidates = BleScanner.systemCandidates(ctx);
         for (BleScanner.Hit hit : pairedCandidates) {
@@ -361,7 +372,7 @@ public final class BleEngine {
             }
         }
 
-        // 3) 自动发现车辆（官方 App 同款硬件过滤通道 + 无过滤全占空比扫描）：
+        // 3) 自动发现车辆（同一链路硬件过滤通道 + 无过滤全占空比扫描）：
         // 过滤扫描带车机服务 UUID 与 OUI 掩码按车机前缀匹配，绕开 MIUI 灭屏/后台对无过滤扫描的限制。
         java.util.List<BleScanner.Hit> allHits = new java.util.ArrayList<>();
         java.util.List<BleScanner.Hit> ranked = new java.util.ArrayList<>();
@@ -435,9 +446,16 @@ public final class BleEngine {
     /** 认证成功后收尾：自动绑定已通过本机数字钥匙认证的车机地址（进入地址池）并读一次 RSSI。 */
     private boolean connectSuccess(String mac) {
         targetMac = mac.toUpperCase(java.util.Locale.ROOT);
-        boolean isNew = !BleScanner.knownMacs(ctx).contains(targetMac);
-        BleScanner.saveMac(ctx, targetMac);
-        if (isNew) log("✅ 已自动绑定车辆蓝牙地址 " + SxLog.mac(targetMac));
+        if (BleScanner.isUnresolvedAddress(targetMac)) {
+            // 广播里的未解析地址会随车机轮换，写进池子只会让下次拿旧地址空连，所以只在本次会话用
+            log("✅ 已连接车机（本次广播地址 " + SxLog.mac(targetMac) + "，动态地址不入地址池）");
+        } else {
+            boolean isNew = !BleScanner.knownMacs(ctx).contains(targetMac);
+            BleScanner.saveMac(ctx, targetMac);
+            if (isNew) log("✅ 已自动绑定车辆蓝牙地址 " + SxLog.mac(targetMac));
+            // 地址确定后交给系统做后台定向扫描：进程被清理也能在车机出现时被拉起
+            NearbyScanService.register(ctx, targetMac);
+        }
         try {
             if (client != null) updateRssi(client.readRssi(600));
         } catch (Throwable ignored) { SxLog.quiet("BleEngine", ignored); }
@@ -523,13 +541,16 @@ public final class BleEngine {
     /** 已记住的车机地址（长效连接优先用它，不再等广播）。 */
     public String learnedMac() {
         java.util.List<String> known = BleScanner.knownMacs(ctx);
-        return known.isEmpty() ? null : known.get(0);
+        if (!known.isEmpty()) return known.get(0);
+        // 池子空、但本次会话已经连上过一台「广播地址会变」的车机：先用内存里的它，失效了就重新扫
+        String t = targetMac;
+        return (t != null && !t.isEmpty()) ? t : null;
     }
 
     /** 底层加解密后端标签，便于区分认证失败是链路问题还是引擎问题。 */
     public String backendLabel() {
         try {
-            return CyWall.get(ctx).backend();
+            return SxKey.get(ctx).backend();
         } catch (Throwable t) {
             return "unknown";
         }
@@ -600,34 +621,13 @@ public final class BleEngine {
     }
 
     /**
-     * 认证成功后补发官方 SDK 的 MCU 激活帧（0x0E/0x05）。缺这一帧时车机只认「证书合法」，
-     * MCU 侧没有这把钥匙的激活记录，控车容易被判「权限不足」。
-     */
-    public synchronized boolean sendMcuActivate() {
-        if (client == null || !client.isConnected()) {
-            return false;
-        }
-        byte[] f = FrameCodec.frameHeartbeat(FrameCodec.mcuActivate16());
-        if (f == null) {
-            return false;
-        }
-        byte[] resp = client.send(f, 2, 24);
-        int code = client.lastCode();
-        String hex = resp == null ? "" : SxLog.hex(resp);
-        log("MCU 激活帧（0x0E/0x05）" + (resp == null ? "无应答" : "已发送")
-                + " code=0x" + Integer.toHexString(code) + (hex.isEmpty() ? "" : " " + hex));
-        return resp != null;
-    }
-
-    /**
-     * 官方 SDK 的「功能设置」帧（BlueKeyManager.sendSettingState）：把当前钥匙的 SN 交给车机 MCU。
+     * 「功能设置」帧：把当前钥匙的 SN 交给车机，是控制平面的常驻维护帧之一。
      * 明文 48 字节 = 02 2E 03 08 | 01 50 50 01 01 00 32 F0 04 20 | ASCII(SN,32) | 00 00，
-     * 外层走控制帧 frameControl(tag 0x2A23, 内层 01 35 80 12 80 00 30 | 48B | 23)。
-     * 车端每次认证成功后都会补发这一帧；缺它时 MCU 只认「证书合法」（能开关门），
-     * 没有这把钥匙的功能配置，点火会被判「此蓝牙钥匙无启动权限」。
-     */
-    /**
-     * 功能设置帧变体探测（仅调试用）：v0 明文 / v1 密文(iv=counter 不递增) /
+     * 外层走 frameControl(tag 0x2A23, 内层 01 35 80 12 80 00 30 | 48B | 23)。
+     * 认证成功后必须发一次，且加密口径与控制平面对齐：mode=2 + 16 字节全零 IV、
+     * 不追加校验尾、密文与明文等长 48 字节；用控车族的 mode=1 + 8 字节校验尾会让车机解不开整帧。
+     *
+     * 变体探测（仅调试用）：v0 明文 / v1 密文(iv=counter 不递增) /
      * v2 密文(counter 递增) / v3 密文+8 字节 MAC。返回是否收到 9000 级应答。
      */
     public synchronized boolean sendSettingState(DigitalKeyMaterial m, int variant) {
@@ -652,9 +652,14 @@ public final class BleEngine {
         }
         byte[] payload;
         try {
-            CyWall cy = CyWall.get(ctx);
+            SxKey cy = SxKey.get(ctx);
             if (variant == 0) {
                 payload = plain;
+            } else if (variant == 4) {
+                // 车端用固定 IV 解控制帧（车端两帧重发只有末 2 字节不同，说明 IV 恒定），
+                // CBC 无填充，48 字节明文 -> 48 字节密文，与官方帧长一致。
+                byte[] iv = PlainCodec.controlIv0();
+                payload = cy.cipherInMemory(true, s.krIndex, 2, plain, plain.length, iv, iv.length);
             } else if (variant == 1 || variant == 2) {
                 byte[] iv = PlainCodec.controlIv(variant == 2 ? s.counter++ : s.counter);
                 payload = cy.cipherInMemory(true, s.krIndex, 1, plain, plain.length, iv, iv.length);
@@ -682,7 +687,7 @@ public final class BleEngine {
             log("功能设置帧组帧失败 v" + variant);
             return false;
         }
-        byte[] resp = client.send(f, 3, 0x12);
+        byte[] resp = client.send(f, 1, 0x12);
         boolean ok = resp != null;
         String hex = resp == null ? "" : SxLog.hex(resp);
         log("功能设置帧 v" + variant + "（0x2E 加密=" + (variant != 0) + " SN=" + sn + "）"
@@ -692,7 +697,150 @@ public final class BleEngine {
     }
 
     /**
-     * 控制平面探测：官方 App 的心跳/功能设置帧内容都是「密文」，
+     * 认证通过后的固定节奏：立即发功能设置帧（控制平面口径），随即补一帧心跳，之后按 12 秒周期维持。
+     * 车机会在认证后按 SN 维护这把钥匙的控制平面状态，本机这一步不做完，后面车机侧发起的钥匙挑战就无从响应。
+     * 功能设置帧重试 3 次、失败只记录不阻断控车，避免把 25~30 秒的控车预算整段吃进等应答里。
+     */
+    private void afterAuthConfigured(DigitalKeyMaterial m) {
+        if (PROBE_CONTROL) {
+            probeControlVariants(m);
+            return;
+        }
+        // 功能设置帧：mode=2 + 16 字节全零 IV 的 48 字节密文，与车端 0x27/0x28 帧同构，车机回 0x2A23/0x22。
+        // 明文形态与 mode=1（8 字节校验尾）都实测无应答，本实现不再回落明文，省掉一次白等超时。
+        ensureSettingState(m);
+        // 认证一过就立刻补一帧带 PEPS 位的心跳，别等 12 秒周期，免得人已坐进车里车机还没收到在场声明
+        lastHeartbeatAt = 0L;
+    }
+
+    /**
+     * 确保本次会话已把「当前这把钥匙」的功能配置交给车机（控制平面维护帧，按 SN 登记）。
+     * 换任何一把钥匙（新 SN、新 krIndex）都必须各自配一次，不能只发一帧就放过；
+     * 重试 3 次、每次 1 秒超时，失败只记录不阻断控车。
+     */
+    private synchronized boolean ensureSettingState(DigitalKeyMaterial m) {
+        Session s = session;
+        if (s != null && s.settingConfirmed) return true;
+        for (int i = 0; i < 3; i++) {
+            if (sendSettingState(m, 4)) {
+                Session cur = session;
+                if (cur != null) cur.settingConfirmed = true;
+                log("认证后功能配置 => 已确认（第 " + (i + 1) + " 次）");
+                return true;
+            }
+            if (i < 2) sleepQuiet(250);
+        }
+        log("认证后功能配置 => 3 次无应答（控制平面维护帧未确认，继续维持链路）");
+        return false;
+    }
+
+    /**
+     * 认证后一次性穷举控制平面帧形态，定位车机真正能解的 IV 规则与是否需要 MAC。
+     * 同一会话内逐帧发，车机对每帧独立判断，命中即停并打 ★。
+     */
+    public synchronized void probeControlVariants(DigitalKeyMaterial m) {
+        Session s = session;
+        if (s == null || client == null || !client.isConnected()) {
+            log("控制变体探测：会话未就绪");
+            return;
+        }
+        SxKey cy = SxKey.get(ctx);
+        log("控制变体探测开始 krIndex=" + s.krIndex + " counter=" + s.counter);
+
+        // 0) 对照：先发一帧真实控车（升窗，窗已关时无可见动作），确认本会话密钥与密文链路是否被车机认可。
+        try {
+            byte[] op = PlainCodec.plainOperate(PlainCodec.opCode(Command.WINDOW_UP.index), 0);
+            byte[] of = buildOperateFrame(s, op);
+            byte[] or = of == null ? null : client.send(of, 3, 0x12);
+            log("对照-升窗 " + (or == null ? "无应答（说明车机未认可本会话）" : "有应答 " + SxLog.hex(or)));
+        } catch (Throwable t) {
+            log("对照-升窗 异常 " + t);
+        }
+        sleepQuiet(700);
+
+        // 1) 心跳 16 字节：穷举 mode（0..2）× IV（全0 / counter）
+        for (int mode = 0; mode <= 2; mode++) {
+            for (int ivk = 0; ivk < 2; ivk++) {
+                byte[] p = FrameCodec.heartbeat16(1, 1, 1);
+                byte[] iv = ivk == 0 ? PlainCodec.controlIv0() : PlainCodec.controlIv(s.counter);
+                byte[] enc;
+                try {
+                    enc = cy.cipherInMemory(true, s.krIndex, mode, p, p.length, iv, iv.length);
+                } catch (Throwable t) {
+                    log("HB-mode" + mode + "-iv" + ivk + " 异常 " + t.getMessage());
+                    continue;
+                }
+                if (enc == null) {
+                    log("HB-mode" + mode + "-iv" + ivk + " 返回null");
+                    continue;
+                }
+                byte[] r = client.send(FrameCodec.frameHeartbeat(enc), 2, 0x12);
+                log("HB-mode" + mode + "-iv" + (ivk == 0 ? "0" : "C") + " len=" + enc.length
+                        + (r == null ? " 无应答" : " 有应答 " + SxLog.hex(r)));
+                if (r != null) {
+                    log("★ 心跳命中 mode=" + mode + " iv=" + (ivk == 0 ? "全0" : "counter"));
+                    return;
+                }
+                sleepQuiet(600);
+            }
+        }
+
+        // 2) 功能设置 48 字节：穷举 cipherInMemory 的 mode（0..4）× IV（全0 / counter），外加 aesEncrypt 直连。
+        String sn = m.serialNumber == null ? "" : m.serialNumber.trim().toLowerCase(java.util.Locale.ROOT);
+        if (sn.length() == 32) {
+            byte[] plain48 = PlainCodec.plain48(0, sn.getBytes(StandardCharsets.US_ASCII));
+            for (int mode = 0; mode <= 4; mode++) {
+                for (int ivk = 0; ivk < 2; ivk++) {
+                    byte[] iv = ivk == 0 ? PlainCodec.controlIv0() : PlainCodec.controlIv(s.counter);
+                    byte[] enc;
+                    try {
+                        enc = cy.cipherInMemory(true, s.krIndex, mode, plain48, plain48.length, iv, iv.length);
+                    } catch (Throwable t) {
+                        log("SET-mode" + mode + "-iv" + ivk + " 异常 " + t.getMessage());
+                        continue;
+                    }
+                    if (enc == null) {
+                        log("SET-mode" + mode + "-iv" + ivk + " 返回null");
+                        continue;
+                    }
+                    byte[] f = FrameCodec.frameControl(enc);
+                    if (f == null) {
+                        log("SET-mode" + mode + "-iv" + ivk + " len=" + enc.length + " 组帧失败");
+                        continue;
+                    }
+                    byte[] r = client.send(f, 1, 0x12);
+                    log("SET-mode" + mode + "-iv" + (ivk == 0 ? "0" : "C") + " len=" + enc.length
+                            + (r == null ? " 无应答" : " 有应答 " + SxLog.hex(r)));
+                    if (r != null) {
+                        log("★ 功能设置命中 mode=" + mode + " iv=" + (ivk == 0 ? "全0" : "counter"));
+                        return;
+                    }
+                    sleepQuiet(500);
+                }
+            }
+            // 3) aesEncrypt 直连（另一套对称接口）
+            try {
+                byte[] enc = cy.aesEncrypt(new byte[16], 16, plain48, plain48.length, s.krIndex);
+                if (enc != null) {
+                    byte[] f = FrameCodec.frameControl(enc);
+                    byte[] r = f == null ? null : client.send(f, 1, 0x12);
+                    log("SET-aesEncrypt len=" + enc.length + (r == null ? " 无应答" : " 有应答 " + SxLog.hex(r)));
+                    if (r != null) {
+                        log("★ 功能设置命中 aesEncrypt");
+                        return;
+                    }
+                } else {
+                    log("SET-aesEncrypt 返回null");
+                }
+            } catch (Throwable t) {
+                log("SET-aesEncrypt 异常 " + t.getMessage());
+            }
+        }
+        log("控制变体探测结束：全部无应答");
+    }
+
+    /**
+     * 控制平面探测：控制平面心跳/功能设置帧内容都是「密文」，
      * 这里先用 AES 加密心跳连发 3 帧，再看车机是否开始回 0x2A23 状态帧；
      * 若有回，再补发加密的功能设置帧。
      */
@@ -707,7 +855,7 @@ public final class BleEngine {
             log("控制平面探测：会话未建立");
             return;
         }
-        CyWall cy = CyWall.get(ctx);
+        SxKey cy = SxKey.get(ctx);
         for (int i = 0; i < 3; i++) {
             byte[] plain = PlainCodec.heartbeat16(0, 0, 0);
             byte[] iv = PlainCodec.controlIv(s.counter++);
@@ -760,7 +908,7 @@ public final class BleEngine {
             log("零IV探测：会话未建立");
             return;
         }
-        CyWall cy = CyWall.get(ctx);
+        SxKey cy = SxKey.get(ctx);
         byte[] zeroIv = new byte[16];
         for (int i = 0; i < 2; i++) {
             byte[] plain = PlainCodec.heartbeat16(0, 0, 0);
@@ -909,7 +1057,7 @@ public final class BleEngine {
         release();
     }
 
-    /** 长效连接期间的心跳：按官方节奏发 0x0E/0x01，失败只记录不打断链路。 */
+    /** 长效连接期间的心跳：按标准节奏发 0x0E/0x01，失败只记录不打断链路。 */
     public synchronized boolean heartbeatIfDue() {
         if (client == null || !client.isConnected()) {
             return false;
@@ -919,14 +1067,38 @@ public final class BleEngine {
             return false;
         }
         lastHeartbeatAt = now;
-        byte[] f = FrameCodec.frameHeartbeat(FrameCodec.heartbeat16(0, 0, 0));
+        // 心跳末位是 keyFunc（无钥匙进入/迎宾解锁/迎宾上锁三开关），
+        // 云端默认全开，车端据此判定这把钥匙是否具备无钥匙进入与启动能力。传 0 等于声明「无任何无钥匙功能」。
+        int noKeyEnter = 1;
+        int welcomeUnlock = 1;
+        int welcomeLock = 1;
+        byte[] plain = FrameCodec.heartbeat16(noKeyEnter, welcomeUnlock, welcomeLock);
+        // 心跳的 16 字节必须是密文（车端每次都有 0x2A23/0x22 回执），明文一律被丢。
+        // 口径与控制平面一致：mode=2 + 16 字节全零 IV、CBC 无填充，16 -> 16 字节，帧长与车端一致。
+        byte[] payload;
+        Session s = session;
+        if (s == null) {
+            return false;
+        }
+        try {
+            payload = SxKey.get(ctx).cipherInMemory(true, s.krIndex, 2,
+                    plain, plain.length, PlainCodec.controlIv0(), 16);
+        } catch (Throwable t) {
+            log("心跳加密异常 " + t);
+            return false;
+        }
+        if (payload == null || payload.length != plain.length) {
+            log("心跳加密返回异常，本帧不发");
+            return false;
+        }
+        byte[] f = FrameCodec.frameHeartbeat(payload);
         if (f == null) {
             return false;
         }
         byte[] resp = client.send(f, 2, 24);
         int code = client.lastCode();
         lastHeartbeatMsg = (resp == null ? "无应答" : "应答")
-                + " code=0x" + Integer.toHexString(code);
+                + " code=0x" + Integer.toHexString(code) + " keyFunc=1,1,1";
         log("心跳帧 " + lastHeartbeatMsg);
         return resp != null;
     }
@@ -1041,6 +1213,19 @@ public final class BleEngine {
             // AID 只证明是长安车机，不证明是「我的车」；必须等数字钥匙双向认证 9000 成功
             // 才由 connectSuccess 自动绑定到地址池，避免误绑他人的同品牌车辆。
             log("SELECT AID 应答正常，等待本机数字钥匙双向认证（认证通过后自动绑定）");
+            // 车机选卡后需要先就绪再收 AUTH：抢发会被判 6982，静默等 AUTH_SETTLE_MS 后稳定通过。
+            // 这段窗口同时接收车机可能主动推送的挑战帧（若车端发起，则改由挑战应答驱动）。
+            byte[] push = client.await(AUTH_SETTLE_MS);
+            if (push != null) {
+                int n = Math.min(10, push.length);
+                log("车机主动推送 len=" + push.length + " head=" + SxLog.hex(Arrays.copyOfRange(push, 0, n)));
+                if (containsTag(push, 0x9F, 0x1E) && containsTag(push, 0x9F, 0x37)) {
+                    log("识别到 GPD 挑战（含 9F1E/9F37）");
+                }
+                if (containsTag(push, 0x77, -1)) {
+                    log("识别到 77 容器（疑似 AUTH 密文）");
+                }
+            }
             if (System.currentTimeMillis() >= deadline) {
                 lastAttemptError = "超时阻断：写入时间戳前已超时";
                 break;
@@ -1071,7 +1256,7 @@ public final class BleEngine {
                 applyAuthValues(session);
                 state = "connected";
                 lastHeartbeatAt = System.currentTimeMillis();
-                sendMcuActivate();
+                afterAuthConfigured(m);
                 return true;
             }
             int code = client.lastCode();
@@ -1103,7 +1288,7 @@ public final class BleEngine {
                     applyAuthValues(session);
                     state = "connected";
                     lastHeartbeatAt = System.currentTimeMillis();
-                    sendMcuActivate();
+                    afterAuthConfigured(m);
                     return true;
                 }
                 code = client.lastCode();
@@ -1148,8 +1333,29 @@ public final class BleEngine {
         return (int) Math.min(capSec, remainMs / 1000L);
     }
 
+    /** 在任意偏移扫描 TLV tag；t2 小于 0 表示单字节 tag。 */
+    private static boolean containsTag(byte[] data, int t1, int t2) {
+        if (data == null) {
+            return false;
+        }
+        if (t2 < 0) {
+            for (byte b : data) {
+                if ((b & 0xFF) == t1) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (int i = 0; i + 1 < data.length; i++) {
+            if ((data[i] & 0xFF) == t1 && (data[i + 1] & 0xFF) == t2) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private byte[] authenticate(DigitalKeyMaterial m, byte[] sga, long deadline) {
-        CyWall cy = CyWall.get(ctx);
+        SxKey cy = SxKey.get(ctx);
         byte[] random8 = new byte[8];
         new SecureRandom().nextBytes(random8);
         cy.sessionKeyGenerate(m.krIndex, random8, sga);
@@ -1162,8 +1368,8 @@ public final class BleEngine {
         try {
             byte[] uidHash = MessageDigest.getInstance("SHA-1")
                     .digest(m.personId.getBytes(StandardCharsets.UTF_8));
-            byte[] cywallId = hex(m.cyWallId.replace("-", ""));
-            byte[] engine = PlainCodec.buildEngine(uidHash, cywallId);
+            byte[] sxkeyId = hex(m.sxKeyId.replace("-", ""));
+            byte[] engine = PlainCodec.buildEngine(uidHash, sxkeyId);
             byte[] paddedEngine = PlainCodec.pad(engine);
             byte[] keyMaterial = concat(random8, sga);
             byte[] eTk = cy.aesEncrypt(keyMaterial, keyMaterial.length,
@@ -1287,6 +1493,10 @@ public final class BleEngine {
                 continue;
             }
             Session s = session;
+            // 会话续期（或上次配置帧失败）后到此仍未确认功能配置：控车前补一次，
+            // 保证车机已按这把钥匙的 SN 登记过功能位，否则车内按键起动会被拒。
+            if (s != null && !s.settingConfirmed) ensureSettingState(m);
+            s = session;
             byte[] plain = PlainCodec.plainOperate(PlainCodec.opCode(cmd.index), attempt);
             byte[] frame = buildOperateFrame(s, plain);
             if (frame == null) {
@@ -1348,7 +1558,7 @@ public final class BleEngine {
     /** qi.c：AES-CBC 加密 + SCP03 MAC 链 + frameOperate。 */
     private byte[] buildOperateFrame(Session s, byte[] plain) {
         try {
-            CyWall cy = CyWall.get(ctx);
+            SxKey cy = SxKey.get(ctx);
             byte[] iv = PlainCodec.controlIv(s.counter++);
             byte[] enc = cy.cipherInMemory(true, s.krIndex, 1, plain, plain.length, iv, iv.length);
             if (enc == null) {
@@ -1385,9 +1595,9 @@ public final class BleEngine {
 
     public String diagnostic(DigitalKeyMaterial m) {
         StringBuilder sb = new StringBuilder();
-        CyWall cy = CyWall.get(ctx);
+        SxKey cy = SxKey.get(ctx);
         sb.append("backend=").append(cy.backend())
-                .append(" nativeLoaded=").append(com.changan.carctrl.keynative.CYWALLController.isLoaded())
+                .append(" nativeLoaded=").append(com.changan.carctrl.keynative.SXCARKController.isLoaded())
                 .append(" ready=").append(m != null)
                 .append(" connected=").append(isGattConnected())
                 .append(" session=").append(isSessionValid());
@@ -1404,6 +1614,8 @@ public final class BleEngine {
         byte[] sga;
         byte[] eTk;
         byte[] mac16;
+        /** 本次会话是否已把当前钥匙的功能配置（SN）送到车机 MCU。换会话/换钥匙即失效。 */
+        volatile boolean settingConfirmed = false;
 
         Session(BleGattClient client, int krIndex, long createdAt) {
             this.client = client;

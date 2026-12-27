@@ -16,7 +16,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import org.json.JSONObject;
 
-/* loaded from: C:\Users\Administrator\WorkBuddy\2026-12-15-10-30-09\work\restore\v184_dex\classes.dex */
+
 public final class DigitalKeyRepository {
     private static final String FIELD_SEALED = "sealed";
     private static final String FIELD_SOURCE = "source";
@@ -163,7 +163,7 @@ public final class DigitalKeyRepository {
             if (digitalKeyMaterial != null) {
                 jSONObject.put("krIndex", digitalKeyMaterial.krIndex);
                 jSONObject.put("serialSuffix", digitalKeyMaterial.serialNumber.length() <= 4 ? "****" : digitalKeyMaterial.serialNumber.substring(digitalKeyMaterial.serialNumber.length() - 4));
-                jSONObject.put("cyWallId", digitalKeyMaterial.maskedCyWallId());
+                jSONObject.put("sxKeyId", digitalKeyMaterial.maskedSxKeyId());
                 if (digitalKeyMaterial.certificate.isEmpty()) {
                     z = false;
                 }

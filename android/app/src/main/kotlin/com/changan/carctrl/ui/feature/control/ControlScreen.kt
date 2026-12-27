@@ -238,10 +238,16 @@ fun ControlPage(
             Spacer(Modifier.height(10.dp))
             Text(ui.bleText, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(10.dp))
-            SxWideButton(if (ui.bleOn) "更新蓝牙钥匙" else "下载蓝牙钥匙") {
+            var provisioning by remember { mutableStateOf(false) }
+            SxWideButton(
+                if (provisioning) "正在申请钥匙…" else if (ui.bleOn) "更新蓝牙钥匙" else "下载蓝牙钥匙",
+                enabled = !provisioning
+            ) {
+                provisioning = true
                 scope.launch {
-                    toast(ctx, "正在申请车钥匙，可能需要 1~2 分钟…")
+                    toast(ctx, "正在申请车钥匙，请稍候…")
                     val r = CarApi.bleProvision(ctx)
+                    provisioning = false
                     val ok = r.optBoolean("ok", false)
                     val needLogin = r.optBoolean("needWylLogin", false)
                     toast(ctx, if (ok) "钥匙已就绪" else "开通失败：" + jstr(r, "msg", "error").ifEmpty { "云端未签发" })

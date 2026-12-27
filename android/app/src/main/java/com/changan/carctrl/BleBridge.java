@@ -5,7 +5,7 @@ import android.content.Context;
 import com.changan.carctrl.ble.BleEngine;
 import com.changan.carctrl.ble.BlePermissions;
 import com.changan.carctrl.ble.BleScanner;
-import com.changan.carctrl.engine.cywall.CyWall;
+import com.changan.carctrl.engine.sxkey.SxKey;
 import com.changan.carctrl.key.DigitalKeyMaterial;
 import com.changan.carctrl.key.DigitalKeyRepository;
 
@@ -123,9 +123,9 @@ public final class BleBridge {
                     .put("bluetoothEnabled", enabled)
                     .put("ready", has && perms && enabled)
                     .put("permissionMsg", BlePermissions.userMessage(context));
-            o.put("backend", CyWall.get(context).backend());
+            o.put("backend", SxKey.get(context).backend());
             o.put("ctrlMode", ctrlMode(context));
-            o.put("nativeLoaded", com.changan.carctrl.keynative.CYWALLController.isLoaded());
+            o.put("nativeLoaded", com.changan.carctrl.keynative.SXCARKController.isLoaded());
             BleEngine e = engine(context);
             int rssi = e.lastRssi();
             // connected=会话有效（可直接下发）；gattConnected=链路已连（可能待认证）；state 区分 connected / linked
@@ -215,8 +215,8 @@ public final class BleBridge {
             boolean perms = BlePermissions.hasAll(context);
             boolean enabled = BlePermissions.adapterEnabled(context);
             boolean keyReady = m != null;
-            CyWall cy = CyWall.get(context);
-            boolean nativeLoaded = com.changan.carctrl.keynative.CYWALLController.isLoaded();
+            SxKey cy = SxKey.get(context);
+            boolean nativeLoaded = com.changan.carctrl.keynative.SXCARKController.isLoaded();
             boolean connected = engine(context).isSessionValid();
             boolean gattConnected = engine(context).isGattConnected();
             boolean ready = keyReady && perms && enabled;
@@ -292,7 +292,7 @@ public final class BleBridge {
         if (log == null || log.isEmpty()) return a;
         String[] bad = {"异常", "失败", "拒绝", "错误", "无应答", "未取到", "格式错误"};
         String[] ignore = {"连接超时", "目标 ", "saveWrappedKey", "savePrivateKey", "saveKcom",
-                "CyWall 引擎", "时间戳已写入", "复用已有会话", "连接已建立"};
+                "SxKey 引擎", "时间戳已写入", "复用已有会话", "连接已建立"};
         for (String line : log.split("\\n")) {
             String t = line.trim();
             if (t.isEmpty()) continue;
@@ -372,7 +372,7 @@ public final class BleBridge {
                         try { eng.release(); } catch (Throwable ignored) { SxLog.quiet("BleBridge", ignored); }
                     }
                     out.put("ok", false)
-                            .put("msg", "钥匙缺失或已到期，自动下载失败：" + r.optString("msg", "未知"));
+                            .put("msg", "钥匙下载未成功（现有钥匙未改动，仍可正常控车）：" + r.optString("msg", "未知"));
                 }
             } catch (Throwable ignored) { SxLog.quiet("BleBridge", ignored); }
             return out;
@@ -483,10 +483,10 @@ public final class BleBridge {
     }
 
     /**
-     * 云端自助申请/下载蓝牙钥匙：用 CyWall 内置 mTLS 直接访问 dck3 完成
+     * 云端自助申请/下载蓝牙钥匙：用 SxKey 内置 mTLS 直接访问 dck3 完成
      * registerSdk → 对账/申请(reqVkey) → 下载(reqVkDownload)，成功后写入本地钥匙库。
      * 需要 ARM64 真机 + 原生 so；服务端要求 CHANGAN CA 客户端证书，
-     * 非官方签名环境下 tlsConnect 可能被许可挡住（返回 -1），届时给出明确诊断。
+     * 调试签名环境下 tlsConnect 可能被许可挡住（返回 -1），届时给出明确诊断。
      */
     public static JSONObject cloudProvision(Context context) throws Exception {
         JSONObject o = new JSONObject();
@@ -510,6 +510,33 @@ public final class BleBridge {
             log.append("token 通道: ").append(src).append('\n');
             o.put("tokenSrc", src);
             String vin = sp.getString("vin", "");
+            // ① 优先走车厂钥匙库链路：按设备指纹查钥匙记录 → 下载 → 解出钥匙材料与车辆蓝牙地址。
+            //    这条链路与车厂 App 完全一致，只有它下发的材料带车内启动授权。
+            try {
+                org.json.JSONObject v2 = com.changan.carctrl.V2Bridge.provision(context);
+                boolean v2ok = v2.optBoolean("ok", false);
+                log.append("钥匙库链路: ").append(v2ok ? "下载成功"
+                        : "失败 " + v2.optString("error", v2.optString("msg", "未知"))).append('\n');
+                if (v2ok) {
+                    org.json.JSONObject key = v2.optJSONObject("key");
+                    o.put("ok", true).put("msg", "蓝牙钥匙已下载（含车辆蓝牙地址）").put("key", key);
+                    String bleMac = key == null ? "" : key.optString("bleMac", "");
+                    if (!bleMac.isEmpty() && com.changan.carctrl.ble.BleScanner.isValidMac(bleMac)) {
+                        boolean bound = com.changan.carctrl.ble.BleScanner.bindMac(context, bleMac);
+                        o.put("bleMacBound", bound);
+                        log.append("车辆蓝牙地址: ").append(bleMac)
+                                .append(bound ? "（已绑定，下次连接直接定向直连）" : "（绑定失败）").append('\n');
+                    } else {
+                        o.put("bleMacBound", false);
+                        log.append("车辆蓝牙地址: 云端未随钥匙下发，沿用已记住的地址\n");
+                    }
+                    o.put("log", log.toString());
+                    return o;
+                }
+            } catch (Throwable t) {
+                log.append("钥匙库链路异常: ").append(t).append('\n');
+            }
+            // ② 钥匙库链路不通时，回落到旧的签发通道
             final com.changan.carctrl.cloud.CloudKeyProvisioner.Listener listener =
                     line -> log.append(line).append('\n');
             com.changan.carctrl.cloud.CloudKeyProvisioner prov =
@@ -540,6 +567,11 @@ public final class BleBridge {
     public static JSONObject autoUnlock(Context context, boolean enable) throws Exception {
         JSONObject o = new JSONObject();
         try {
+            // 没权限就开不起来：与其让开关"打开"但后台一直扫描失败，不如当场拒绝并说清原因
+            if (enable && !BlePermissions.hasAll(context)) {
+                return o.put("ok", false).put("enabled", false)
+                        .put("msg", "缺少蓝牙权限：请先在系统设置里允许「附近设备」，再打开近车自动解锁");
+            }
             context.getSharedPreferences("dk_vkey", Context.MODE_PRIVATE).edit()
                     .putBoolean(com.changan.carctrl.ble.NearUnlockService.PREF_ENABLED, enable).apply();
             android.content.SharedPreferences sp = context.getSharedPreferences("dk_vkey", Context.MODE_PRIVATE);
@@ -678,8 +710,8 @@ public final class BleBridge {
             // 纯 Java 协议栈与本地原生库做逐字节回归校验，结果放进 vectors 子对象。
             o.put("vectors", com.changan.carctrl.engine.protocol.EngineSelfTest.run());
             o.put("ok", true)
-                    .put("nativeLoaded", com.changan.carctrl.keynative.CYWALLController.isLoaded())
-                    .put("backend", CyWall.get(context).backend())
+                    .put("nativeLoaded", com.changan.carctrl.keynative.SXCARKController.isLoaded())
+                    .put("backend", SxKey.get(context).backend())
                     .put("writeUuid", com.changan.carctrl.ble.BleGattClient.WRITE_UUID.toString())
                     .put("notifyUuid", com.changan.carctrl.ble.BleGattClient.NOTIFY_UUID.toString())
                     .put("vehicleMac", com.changan.carctrl.ble.BleScanner.knownMac(context))
@@ -701,17 +733,15 @@ public final class BleBridge {
             if (autoBindRunning) {
                 return o.put("ok", true).put("running", true).put("msg", "自动搜索进行中…");
             }
-            DigitalKeyMaterial m = new DigitalKeyRepository(context).get();
-            if (m == null) {
-                return o.put("ok", false).put("msg", "未安装数字钥匙，请先点「云端下载钥匙」");
-            }
+            final DigitalKeyMaterial m = new DigitalKeyRepository(context).get();
             autoBindRunning = true;
-            autoBindNote = "正在自动搜索附近车辆…";
+            autoBindNote = "正在自动获取车辆地址…";
             final Context app = context.getApplicationContext();
             SxTask.run("carctrl-autobind", () -> {
                 try {
                     // 地址池为空时先尝试从本账号云端车辆/钥匙接口获取车机 MAC（不读其他应用私有数据）。
                     // 云端候选只登记为直连目标，仍须经 SELECT AID + 0x9000 双向认证才能正式入池。
+                    java.util.List<String> candidates = new java.util.ArrayList<>();
                     if (BleScanner.knownMac(app).isEmpty()) {
                         try {
                             org.json.JSONObject probe = new ApiBridge(app).cloudBleProbe();
@@ -719,21 +749,44 @@ public final class BleBridge {
                             if (macs != null) {
                                 for (int i = 0; i < macs.length(); i++) {
                                     String mac = macs.optString(i, "").trim().toUpperCase(java.util.Locale.ROOT);
-                                    if (BleScanner.isValidMac(mac) && BleScanner.bindMac(app, mac)) {
-                                        SxLog.i("BleBridge", "云端候选车机地址已登记，待 9000 认证：" + SxLog.mac(mac));
-                                        break;
-                                    }
+                                    if (BleScanner.isValidMac(mac) && !candidates.contains(mac)) candidates.add(mac);
                                 }
                             }
+                            SxLog.i("BleBridge", "云端候选车辆地址 " + candidates.size() + " 个");
                         } catch (Throwable ignore) {
-                            SxLog.i("BleBridge", "云端 MAC 探测跳过：" + ignore);
+                            SxLog.i("BleBridge", "云端地址探测跳过：" + ignore);
                         }
                     }
+                    if (m == null) {
+                        if (candidates.isEmpty()) {
+                            autoBindNote = "未取得车辆地址，请点「选择」手动绑定一次";
+                        } else {
+                            boolean bound = BleScanner.bindMac(app, candidates.get(0));
+                            autoBindNote = bound
+                                    ? "已登记车辆地址 " + BleScanner.knownMac(app) + "（缺本地钥匙，暂不做认证）"
+                                    : "地址登记失败";
+                        }
+                        return;
+                    }
                     BleEngine e = engine(app);
-                    boolean ok = e.connect(m, System.currentTimeMillis() + 40000L);
-                    autoBindNote = ok
-                            ? ("✅ 已自动绑定车辆 " + BleScanner.knownMac(app))
-                            : (e.lastError().isEmpty() ? "未发现可通过本机钥匙认证的车机" : e.lastError());
+                    if (candidates.isEmpty()) {
+                        boolean ok = e.connect(m, System.currentTimeMillis() + 40000L);
+                        autoBindNote = ok
+                                ? ("✅ 已自动绑定车辆 " + BleScanner.knownMac(app))
+                                : (e.lastError().isEmpty() ? "未发现可通过本机钥匙认证的车机" : e.lastError());
+                        return;
+                    }
+                    for (String mac : candidates) {
+                        BleScanner.bindMac(app, mac);
+                        e.release();
+                        boolean ok = e.connect(m, System.currentTimeMillis() + 25000L);
+                        SxLog.i("BleBridge", "候选 " + SxLog.mac(mac) + " 认证" + (ok ? "通过" : "未通过"));
+                        if (ok) {
+                            autoBindNote = "✅ 已自动绑定车辆 " + mac;
+                            return;
+                        }
+                    }
+                    autoBindNote = "候选地址均未通过认证：" + candidates.size() + " 个";
                 } catch (Throwable t) {
                     autoBindNote = "自动搜索异常：" + t;
                 } finally {
@@ -825,6 +878,9 @@ public final class BleBridge {
             java.util.List<BleScanner.Hit> hits = BleScanner.discoverVehicles(context, 4000L,
                     s -> SxLog.i("BleBridge", s));
             java.util.List<BleScanner.Hit> ranked = BleScanner.rankVehicles(context, hits);
+            // 明细落日志：每台设备带来源标记（scan=本次广播扫到 / 系统来源=配对表或历史），便于判断是不是真扫到的
+            SxLog.i("BleBridge", "扫描明细：" + BleScanner.describeHits(hits));
+            SxLog.i("BleBridge", "车机候选：" + BleScanner.describeHits(ranked));
             java.util.Set<String> connectable = new java.util.HashSet<>();
             for (BleScanner.Hit h : ranked) connectable.add(h.address.toUpperCase(java.util.Locale.ROOT));
             int vehicleCount = 0;
@@ -856,7 +912,16 @@ public final class BleBridge {
                     .put("bound", BleScanner.knownMac(context));
         } catch (Throwable t) {
             try {
-                o.put("ok", false).put("msg", "搜索失败：" + t).put("devices", arr);
+                // 权限缺失时系统抛的是 SecurityException，报"搜索失败"会让人以为附近真没车，
+                // 这里明确指到「附近设备」权限上，别让它看起来像车机不广播。
+                String s = String.valueOf(t);
+                boolean perm = t instanceof SecurityException || s.contains("BLUETOOTH_SCAN")
+                        || s.contains("BLUETOOTH_CONNECT") || s.contains("permission");
+                o.put("ok", false)
+                        .put("msg", perm
+                                ? "缺少蓝牙权限：请在系统设置里把「附近设备」改为允许，再回来重新搜索"
+                                : "搜索失败：" + t)
+                        .put("devices", arr);
             } catch (Throwable ignored) { SxLog.quiet("BleBridge", ignored); }
         }
         return o;

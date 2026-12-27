@@ -29,7 +29,7 @@ web/session.json
 
 # --- 本地自包含依赖 ----------------------------------------------------------
 # 运行时依赖（原生库 / 许可证文件）随仓库分发，保证 clone 后即可构建：
-#   local/native/libs/<abi>/*.so、local/native/assets/*.cywall
+#   local/native/libs/<abi>/*.so、local/native/assets/*.sxkey
 # 以下仍需自备或本地生成：最小 Android SDK、签名密钥、接口凭据、调试产物。
 local/*
 !local/native/
@@ -40,8 +40,8 @@ local/android-sdk/
 local/scratch/
 *.so
 !local/native/**/*.so
-*.cywall
-!local/native/**/*.cywall
+*.sxkey
+!local/native/**/*.sxkey
 *.jks
 *.keystore
 *.p12

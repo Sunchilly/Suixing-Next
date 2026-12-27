@@ -237,7 +237,11 @@ public final class NearUnlockService extends Service {
                 nm.createNotificationChannel(ch);
             }
         } catch (Throwable ignored) { SxLog.quiet("NearUnlockService", ignored); }
-    }
+        // 启动即把已知车机地址交给系统做后台定向扫描，进程被清理也能在车机出现时被拉起
+        try {
+            java.util.List<String> macs = BleScanner.knownMacs(this);
+            if (macs != null && !macs.isEmpty()) NearbyScanService.register(this, macs.get(0));
+        } catch (Throwable ignored) { SxLog.quiet("NearUnlockService", ignored); }    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -394,7 +398,7 @@ public final class NearUnlockService extends Service {
     /** 单次直连预算：超时即认为不在场。 */
     private static final long LINK_CONNECT_BUDGET_MS = 7000L;
     /** 近距离需持续这么久才解锁，避免只是从车旁走过。 */
-    private static final long LINK_NEAR_HOLD_MS = 6000L;
+    private static final long LINK_NEAR_HOLD_MS = 3000L;
     /** 断开后的探测退避序列（毫秒），到顶后固定 30 秒一轮。 */
     private static final long[] PROBE_BACKOFF_MS = {3000L, 5000L, 8000L, 12000L, 18000L, 25000L, 30000L};
     /** 断开多久判定为离车，触发自动上锁判定。 */
@@ -462,6 +466,8 @@ public final class NearUnlockService extends Service {
     /** 连续认证被拒次数：连续失败说明钥匙/证书在车机侧已失效，需重下发并放慢重试，避免车机反复报「蓝牙钥匙异常」。 */
     private int authFailStreak = 0;
     private long lastReprovisionAt = 0L;
+    /** 上一次「按广播地址试连」的时间：尚无绑定地址时用来节流，避免每轮都发连接请求。 */
+    private long lastRadioProbeAt = 0L;
     /** 自续期链的代数：每次 startLoop/shutdown 递增，旧链跑完发现自己已过期就不再续期，避免出现两条并行轮询。 */
     private long loopGen = 0L;
     private long linkUpAt = 0L;
@@ -535,9 +541,26 @@ public final class NearUnlockService extends Service {
                 if (!keep) engine.release();
             }
             if (!keep) {
-                lastLinkRssi = Integer.MIN_VALUE;
-                saveLinkState("paused", 0, "已连 WiFi（" + wifiRssi + " dBm）暂停探测；WiFi 变弱或断开即恢复");
-                return 30_000L;
+                // 在家不再完全停摆：车停自家车位/院子时，人走到车边 WiFi 往往还很强，
+                // 旧逻辑会一直暂停探测，表现为「走近车辆始终不解锁」。这里先短扫一次，
+                // 只要车就在旁边且信号够强，就落回正常流程建链解锁。
+                List<String> learnedHome = BleScanner.knownMacs(this);
+                List<BleScanner.Hit> hitsHome = learnedHome.isEmpty()
+                        ? BleScanner.discoverVehicles(this, 6000L, s -> SxLog.i(TAG, s))
+                        : BleScanner.scanByMacs(this, learnedHome, 2500L, s -> SxLog.i(TAG, s));
+                BleScanner.Hit hitHome = BleScanner.pickVehicle(this, hitsHome);
+                // 还没绑定过地址（新装/清过数据）时，只要能扫到车机广播就落回正常流程去试连，
+                // 否则人在家、车在楼下这种最常见的情况永远走不到「发现地址」这一步。
+                int homeKeep = learnedHome.isEmpty() ? -95 : WIFI_KEEP_LINK_RSSI;
+                if (hitHome == null || hitHome.rssi < homeKeep) {
+                    // 车确实不在身边：只暂停探测，绝不能被离车兜底当成「已离车」去下发上锁
+                    noteSeen(now);
+                    lastLinkRssi = Integer.MIN_VALUE;
+                    saveLinkState("paused", 0, "已连 WiFi（" + wifiRssi
+                            + " dBm）且附近未发现车辆，暂停探测；WiFi 变弱、断开或靠近车辆即恢复");
+                    return 30_000L;
+                }
+                appendLinkEvent("WiFi 在连但发现车辆在旁（" + hitHome.rssi + " dBm），恢复正常探测");
             }
         }
 
@@ -554,7 +577,7 @@ public final class NearUnlockService extends Service {
             }
             if (rssi >= LINK_WEAK_RSSI) noteSeen(now); // 信号够强才算确认在场，弱到不可用即停止刷新
             handleLinkedRssi(engine, rssi, nearEnabled);
-            // 保持链路期间按官方节奏发 0x0E/0x01 心跳，避免车机 MCU 侧把会话判空闲
+            // 保持链路期间按标准节奏发 0x0E/0x01 心跳，避免车机 MCU 侧把会话判空闲
             engine.heartbeatIfDue();
             saveLinkState("linked", rssi, null);
             return pollIntervalFor(rssi);
@@ -606,7 +629,32 @@ public final class NearUnlockService extends Service {
         }
         long delay = PROBE_BACKOFF_MS[Math.min(probeBackoffIdx, PROBE_BACKOFF_MS.length - 1)];
         probeBackoffIdx++;
+        // 用的是「广播地址」这种一次性目标：车机轮换地址后旧地址必然连不上，
+        // 这里立刻丢掉它并重新扫描，下一次拿到的就是车机当前在用的地址。
+        if (BleScanner.isUnresolvedAddress(mac)) {
+            engine.setTargetMac(null);
+            saveLinkState("probing", 0, "车机广播地址已轮换，重新扫描发现中");
+            return 3000L;
+        }
         return delay;
+    }
+
+    /**
+     * 还没有任何已学地址时的连通性探测：广播里那个地址就是车机此刻实际在用的地址，
+     * 按它建一次链（只做到 GATT + SELECT AID，不需要钥匙材料），确认这个地址能不能直连。
+     * 一分钟最多一次，避免反复发连接请求。
+     */
+    private void tryRadioProbe(BleEngine engine, BleScanner.Hit hit) {
+        if (engine == null || hit == null || hit.address == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastRadioProbeAt < 60_000L) return;
+        lastRadioProbeAt = now;
+        String addr = hit.address.toUpperCase(java.util.Locale.ROOT);
+        engine.setTargetMac(addr);
+        boolean ok = engine.preconnectNoKey(7000L);
+        SxLog.i(TAG, "按广播地址试连 " + SxLog.mac(addr) + " RSSI=" + hit.rssi
+                + " => " + (ok ? "可直连" : "连不上 " + engine.lastError()));
+        if (!ok) engine.release();
     }
 
     /** 设备是否已解锁：未解锁时 Keystore/钥匙材料不可用，不适合发起认证。 */
@@ -870,6 +918,8 @@ public final class NearUnlockService extends Service {
         String key = title + "|" + text;
         if (key.equals(lastNotifText)) return;
         lastNotifText = key;
+        // 状态文案变化时落一条日志：真机排查时不必靠通知栏，直接看这一步卡在哪个分支
+        SxLog.i(TAG, "状态 " + title + (text == null || text.isEmpty() ? "" : " · " + text));
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(NOTIF_ID, buildNotification(title, text));
@@ -947,6 +997,13 @@ public final class NearUnlockService extends Service {
                 DigitalKeyRepository repo = new DigitalKeyRepository(this);
                 m = repo.get();
                 if (m == null || !m.isValid() || repo.isExpired()) {
+                    // 钥匙不可用时也要先把「广播里那个地址能不能直连」验掉：找地址不需要钥匙，
+                    // 不能让下载失败把「发现车机」这一步一起挡住
+                    if (BleScanner.knownMacs(this).isEmpty()) {
+                        java.util.List<BleScanner.Hit> hs =
+                                BleScanner.discoverVehicles(this, 6000L, s -> SxLog.i(TAG, s));
+                        tryRadioProbe(BleBridge.sharedEngine(this), BleScanner.pickVehicle(this, hs));
+                    }
                     // 钥匙缺失/到期：自动云端下载安装后再解锁
                     JSONObject ek = BleBridge.ensureKey(this, false);
                     if (!ek.optBoolean("ok", false)) {
@@ -970,11 +1027,11 @@ public final class NearUnlockService extends Service {
             // 恢复 v4.7.2 实测可用流程：每轮 3.5 秒全占空比扫描 → pickVehicle（已记住 MAC / 车机 OUI /
             // 服务 UUID / 名称 / RSSI）→ 按本轮最新 RSSI 判定距离 → App 主动直连控车。
             // 每轮都重新扫描，RSSI/距离始终是本轮实时值（不会停留在旧的 30 米）。
-            // 已自动绑定过车辆 → 用精确 MAC 硬件过滤扫描（与官方 App 同款，MIUI 灭屏/后台可用）；
+            // 已自动绑定过车辆 → 用精确 MAC 硬件过滤扫描（与同一链路，MIUI 灭屏/后台可用）；
             // 尚未绑定 → 自动发现一轮（无过滤 + 服务UUID过滤 + OUI 打分），发现后认证成功自动绑定。
             List<String> learned = BleScanner.knownMacs(this);
             List<BleScanner.Hit> hits = learned.isEmpty()
-                    ? BleScanner.discoverVehicles(this, 2500L, s -> SxLog.i(TAG, s))
+                    ? BleScanner.discoverVehicles(this, 6000L, s -> SxLog.i(TAG, s))
                     : BleScanner.scanByMacs(this, learned, 3500L, s -> SxLog.i(TAG, s));
             BleScanner.Hit hit = BleScanner.pickVehicle(this, hits);
             if (hit == null) {
@@ -987,6 +1044,9 @@ public final class NearUnlockService extends Service {
                 return;
             }
             if (!nearEnabled) return; // 只开离车自动上锁时，车在近处无需解锁
+            // 还没绑定过任何地址：广播里那个地址就是车机此刻实际在用的地址，先按它建一次链，
+            // 能连上说明可直连（后续认证成功即用），连不上就等下一轮换到的地址再试。
+            if (BleScanner.knownMacs(this).isEmpty()) tryRadioProbe(engine, hit);
             double dist = BleScanner.distanceMeters(hit.rssi);
             SxLog.i(TAG, "发现 " + hit.address + " RSSI=" + hit.rssi + " " + BleScanner.describe(dist));
             if (hit.rssi < BleScanner.NEAR_RSSI) {

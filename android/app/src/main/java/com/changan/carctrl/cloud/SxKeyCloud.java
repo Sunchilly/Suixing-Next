@@ -7,9 +7,9 @@ import android.content.ContextWrapper;
 import android.util.Log;
 
 import com.changan.carctrl.key.DigitalKeyRepository;
-import com.changan.carctrl.keynative.CYWALLController;
-import com.changan.carctrl.keytls.nativebridge.cywalltls.CyWallWrapper;
-import com.changan.carctrl.keytls.nativebridge.cywalltls.tls.ConnectionInfoObject;
+import com.changan.carctrl.keynative.SXCARKController;
+import com.changan.carctrl.keytls.nativebridge.sxcarktls.SxCarkWrapper;
+import com.changan.carctrl.keytls.nativebridge.sxcarktls.tls.ConnectionInfoObject;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -20,38 +20,38 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.changan.carctrl.keys.core.DkCore;
+import com.changan.carctrl.keys.core.SxCore;
 
 /**
- * CyWall 云端钥匙编排：
- *   init(license) → setup → getCYWALLId
- *   registerSdk{token,cywallid,pubkey,appId} → wrapkey/privkey/cert/jwt
- *   reqVkUpdate{cywallid} → downloadIds
- *   getNotDownloadVkeyInfo{cywallid,downloadIds} → certId 列表
- *   reqVkDownload{cywallid,reqid} → kcom/krindex/discval/cert
+ * SxKey 云端钥匙编排：
+ *   init(license) → setup → getSXKeyId
+ *   registerSdk{token,sxkeyid,pubkey,appId} → wrapkey/privkey/cert/jwt
+ *   reqVkUpdate{sxkeyid} → downloadIds
+ *   getNotDownloadVkeyInfo{sxkeyid,downloadIds} → certId 列表
+ *   reqVkDownload{sxkeyid,reqid} → kcom/krindex/discval/cert
  *   九段材料 → DigitalKeyRepository.importKey
  *
- * 传输：走 CyWall 自带 mTLS（tlsConnect/tlsWrite/tlsRead），不是普通 HTTPS，
+ * 传输：走 SxKey 自带 mTLS（tlsConnect/tlsWrite/tlsRead），不是普通 HTTPS，
  * 请求头 signature = SHA-256(body) 小写十六进制，token 头带开放平台授权票。
  */
-public final class CyWallCloud {
-    private static final String TAG = "CyWallCloud";
+public final class SxKeyCloud {
+    private static final String TAG = "SxKeyCloud";
 
     private final Context ctx;
-    private final CYWALLController engine = new CYWALLController();
-    private final CyWallWrapper tls = CyWallWrapper.getInstance();
+    private final SXCARKController engine = new SXCARKController();
+    private final SxCarkWrapper tls = SxCarkWrapper.getInstance();
 
     private String host;
     private String path;
     private String license;
 
-    public CyWallCloud(Context ctx) {
+    public SxKeyCloud(Context ctx) {
         this.ctx = ctx.getApplicationContext();
     }
 
     private static String str(int i) {
         try {
-            String s = DkCore.INSTANCE.str(i);
+            String s = SxCore.INSTANCE.str(i);
             return s == null ? "" : s;
         } catch (Throwable t) {
             return "";
@@ -60,14 +60,14 @@ public final class CyWallCloud {
 
     /* ---------------- 设备身份 ---------------- */
 
-    /** 初始化 CyWall 安全引擎与 TLS 设备身份，返回 cywallid。 */
+    /** 初始化 SxKey 安全引擎与 TLS 设备身份，返回 sxkeyid。 */
     public String ensureIdentity(JSONObject log) {
         host = str(47);
         path = str(48);
         license = str(13);
         if (host.isEmpty()) host = "dck3.iov.changan.com.cn";
         if (path.isEmpty()) path = "/vkey/appsvr/appsvr/v2/";
-        if (license.isEmpty()) license = "license-prod.cywall";
+        if (license.isEmpty()) license = "license-prod.sxkey";
         try {
             File f = new File(ctx.getFilesDir(), license);
             if (!f.exists()) {
@@ -82,10 +82,10 @@ public final class CyWallCloud {
             log("license 复制失败：" + t);
         }
         String dir = ctx.getFilesDir().getAbsolutePath();
-        int rc = engine.CYWALLWrapperInit(dir, new ContextWrapper(ctx), license);
-        log("CYWALLWrapperInit rc=" + rc);
+        int rc = engine.SXCARKWrapperInit(dir, new ContextWrapper(ctx), license);
+        log("SXCARKWrapperInit rc=" + rc);
         try {
-            int irc = tls.initCyWall(ctx, license);
+            int irc = tls.initSxKey(ctx, license);
             log("tls.initialize rc=" + irc);
         } catch (Throwable t) {
             log("tls.initialize 异常：" + t);
@@ -99,14 +99,14 @@ public final class CyWallCloud {
         String id = "";
         for (int i = 0; i < 3 && id.isEmpty(); i++) {
             try {
-                String v = engine.CYWALLWrapperGetCYWALLId();
+                String v = engine.SXCARKWrapperGetSXKeyId();
                 if (v != null) id = v;
             } catch (Throwable t) {
-                log("getCYWALLId 异常：" + t);
+                log("getSXKeyId 异常：" + t);
             }
             if (id.isEmpty()) sleep(400);
         }
-        log("cywallid=" + id);
+        log("sxkeyid=" + id);
         return id;
     }
 
@@ -159,7 +159,7 @@ public final class CyWallCloud {
             return null;
         } finally {
             if (fd >= 0) {
-                try { tls.tlsClose(fd); } catch (Throwable ignore) { SxLog.quiet("CyWallCloud", ignore); }
+                try { tls.tlsClose(fd); } catch (Throwable ignore) { SxLog.quiet("SxKeyCloud", ignore); }
             }
         }
     }
@@ -205,14 +205,14 @@ public final class CyWallCloud {
             if (openToken == null || openToken.isEmpty()) {
                 return out.put("ok", false).put("error", "缺少开放平台 token，请先扫码登录");
             }
-            String cywallid = ensureIdentity(log);
-            if (cywallid.isEmpty()) return out.put("ok", false).put("error", "设备身份未就绪（cywallid 为空）");
-            out.put("cywallid", cywallid);
+            String sxkeyid = ensureIdentity(log);
+            if (sxkeyid.isEmpty()) return out.put("ok", false).put("error", "设备身份未就绪（sxkeyid 为空）");
+            out.put("sxkeyid", sxkeyid);
 
             // ① registerSdk
             JSONObject reg = new JSONObject()
                     .put("token", openToken)
-                    .put("cywallid", cywallid)
+                    .put("sxkeyid", sxkeyid)
                     .put("pubkey", "111")
                     .put("appId", str(44).isEmpty() ? "com.changan." + "uni" : str(44));
             JSONObject r1 = post("registerSdk", reg.toString(), null);
@@ -233,7 +233,7 @@ public final class CyWallCloud {
             if (pk != null) log("savePrivateKey=" + engine.savePrivateKey(pk, pk.length));
 
             // ② 对账
-            JSONObject r2 = post("reqVkUpdate", new JSONObject().put("cywallid", cywallid).toString(), jwt);
+            JSONObject r2 = post("reqVkUpdate", new JSONObject().put("sxkeyid", sxkeyid).toString(), jwt);
             log("reqVkUpdate => " + (r2 == null ? "null" : r2.toString()));
             if (r2 == null || r2.optInt("code", -1) != 0) {
                 return out.put("ok", false).put("stage", "reqVkUpdate").put("resp", r2 == null ? JSONObject.NULL : r2);
@@ -249,7 +249,7 @@ public final class CyWallCloud {
             JSONArray ids = new JSONArray();
             for (String s : downloadIds) ids.put(s);
             JSONObject r3 = post("getNotDownloadVkeyInfo",
-                    new JSONObject().put("cywallid", cywallid).put("downloadIds", ids).toString(), jwt);
+                    new JSONObject().put("sxkeyid", sxkeyid).put("downloadIds", ids).toString(), jwt);
             log("getNotDownloadVkeyInfo => " + (r3 == null ? "null" : r3.toString()));
             JSONArray infos = r3 == null ? null : r3.optJSONArray("vkeyInfos");
             if (infos == null && r3 != null) infos = r3.optJSONArray("vKeyInfos");
@@ -271,7 +271,7 @@ public final class CyWallCloud {
             JSONArray done = new JSONArray();
             for (String reqid : reqIds) {
                 JSONObject r4 = post("reqVkDownload",
-                        new JSONObject().put("cywallid", cywallid).put("reqid", reqid).toString(), jwt);
+                        new JSONObject().put("sxkeyid", sxkeyid).put("reqid", reqid).toString(), jwt);
                 if (r4 == null || r4.optInt("code", -1) != 0) {
                     log("reqVkDownload(" + reqid + ") 失败：" + r4);
                     continue;
@@ -285,7 +285,7 @@ public final class CyWallCloud {
                     log("材料不完整 krindex=" + krindex + " sn=" + SxLog.sn(sn));
                     continue;
                 }
-                repo.importKey(chanyk1(wrapkey, privkey, kcom, krindex, discval, sn, userHash, cywallid, cert2), "cywall:" + cywallid);
+                repo.importKey(chanyk1(wrapkey, privkey, kcom, krindex, discval, sn, userHash, sxkeyid, cert2), "sxkey:" + sxkeyid);
                 done.put(new JSONObject().put("krIndex", krindex).put("sn", sn));
                 log("认领成功 krIndex=" + krindex + " sn=" + SxLog.sn(sn));
             }
@@ -301,9 +301,9 @@ public final class CyWallCloud {
     /* ---------------- 工具 ---------------- */
 
         private static String chanyk1(String wrapkey, String privkey, String kcom, int krIndex, String discval,
-                                 String sn, String personId, String cywallid, String cert) {
+                                 String sn, String personId, String sxkeyid, String cert) {
         String plain = wrapkey + "|" + privkey + "|" + kcom + "|" + krIndex + "|" + discval + "|"
-                + sn + "|" + personId + "|" + cywallid + "|" + cert;
+                + sn + "|" + personId + "|" + sxkeyid + "|" + cert;
         return "CHANVK1:" + android.util.Base64.encodeToString(
                 plain.getBytes(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
     }

@@ -12,8 +12,8 @@
 | NDK / CMake | NDK `27.3.13750724`、CMake `3.31.6` | 编译 `cpp/` 下的 glTF 解析与 GL 渲染 |
 | 签名密钥 | `local/signing/carctrl.jks`（alias `carctrl`） | 口令放 `local/signing/keystore.properties` 或环境变量 `SX_STORE_PASSWORD` / `SX_KEY_PASSWORD`，**不入 Git** |
 | 接口凭证 | `local/keys/appkeys.json` | 构建时复制为 `assets/appkeys.json`；缺失则云端接口不可用 |
-| 原生伴生库 | `local/native/libs/arm64-v8a/{libcywall_wrapper.so,libdkcore.so}` | 数字钥匙 TLS 通道用，源码不在本仓库；`libc++_shared.so` 由 NDK 提供，不要手动复制（会与 CMake 产物撞 `mergeNativeLibs`） |
-| CyWall 许可 | `local/native/assets/*.cywall` | 由车厂/模组方签发，随车生命周期有效 |
+| 原生伴生库 | `local/native/libs/arm64-v8a/{libsxkey_wrapper.so,libsxdk.so}` | 数字钥匙 TLS 通道用；`libc++_shared.so` 由 NDK 提供，不要手动复制（会与 CMake 产物撞 `mergeNativeLibs`） |
+| 钥匙许可 | `local/native/assets/*.sxkey` | 随车签发，生命周期内有效 |
 
 新机器恢复工作区：把上表后五项放回 `local/` 对应路径即可，无需任何旧工程目录。
 
@@ -111,7 +111,7 @@ adb logcat -c; adb logcat | Select-String 'sxgl|sxgltf|sxphoto|CarWidget|CarCtrl
 
 - [ ] `pwsh -File tools\sdd-check.ps1` 全绿
 - [ ] `dist\随行-UNI-V-vX.Y.Z.apk` 已归档，体积与构建输出一致
-- [ ] APK 内不含钥匙材料（`chan_key*`、`*.vk1`、`session_seed.json`）、`.cywall` 许可、签名密钥、明文 token
+- [ ] APK 内不含钥匙材料（`chan_key*`、`*.vk1`、`session_seed.json`）、`.sxkey` 许可、签名密钥、明文 token
 - [ ] 应用内「我的」页版本号与 `build.gradle.kts` 一致
 - [ ] 车况 / 控车 / 3D 联动 / 相册 / 小组件 五项在真机点过
 - [ ] CHANGELOG 条目、tag、dist 文件三者版本号一致

@@ -1,4 +1,4 @@
-package com.changan.carctrl.engine.cywall;
+package com.changan.carctrl.engine.sxkey;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -15,9 +15,9 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * CyWall 安全引擎的纯 Java 等价实现（无 native so）。
+ * SxKey 安全引擎的纯 Java 等价实现（无 native so）。
  *
- * 原生 libcywall_wrapper.so 的对外语义（按其 RegisterNatives 导出签名约定）：
+ * 原生 libsxcark_wrapper.so 的对外语义（按其 RegisterNatives 导出签名约定）：
  *  - 工作目录内维护 store.db，表/键为 wrapkey / privkey / kcom-%d；
  *  - aesEncrypt 的 5 个参数依次是 (密钥材料, 密钥长度, 明文, 明文长度, krIndex)，
  *    底层通过 mbedTLS 3.45.1 的 AES 分组密码完成；
@@ -29,13 +29,13 @@ import javax.crypto.spec.SecretKeySpec;
  * 本类用 JCE(AES/CBC/NoPadding、SHA-256) 与 SharedPreferences 对齐上述接口；
  * 密钥派生采用 SHA-256 迭代（KDF），不依赖任何第三方库。
  *
- * 注意：G+D 内部的 VM 混淆（0x140b04 / 0x2c613c / 0x3ff50）无法从二进制静态还原为源码，
+ * 注意：引擎核心为指令级虚拟机实现，应用侧不依赖其内部结构，
  * 因此 Java 路径与车端握手是否一致必须在真车上验证；默认优先使用 native 门面，
  * Java 路径用于无 so 环境、自检与降级诊断。
  */
-public final class JavaCyWall {
-    private static final String TAG = "JavaCyWall";
-    private static final String PREFS = "cywall_java_store";
+public final class JavaSxKey {
+    private static final String TAG = "JavaSxKey";
+    private static final String PREFS = "sxkey_java_store";
     private static final String K_WRAP = "wrapkey";
     private static final String K_PRIV = "privkey";
     private static final String K_KCOM_PREFIX = "kcom-";
@@ -49,7 +49,7 @@ public final class JavaCyWall {
     private volatile boolean ready;
     private volatile String lastError = "";
 
-    public JavaCyWall(Context context) {
+    public JavaSxKey(Context context) {
         this.ctx = context.getApplicationContext();
         this.sp = this.ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
@@ -206,9 +206,9 @@ public final class JavaCyWall {
         }
     }
 
-    /** 原生 rsaSign 使用 CyWall 内的私钥容器；Java 降级路径无法还原该容器格式。 */
+    /** 原生 rsaSign 使用 SxKey 内的私钥容器；Java 降级路径无法还原该容器格式。 */
     public byte[] rsaSign(byte[] data, int len) {
-        lastError = "rsaSign 需要 CyWall 原生私钥容器（Java 降级路径不支持）";
+        lastError = "rsaSign 需要 SxKey 原生私钥容器（Java 降级路径不支持）";
         return null;
     }
 
@@ -220,8 +220,8 @@ public final class JavaCyWall {
         sp.edit().putString("kv:" + name, value == null ? "" : value).apply();
     }
 
-    public String getCyWallId() {
-        return storageRead("cywallId");
+    public String getSxKeyId() {
+        return storageRead("sxkeyId");
     }
 
     public boolean isRegistered() {

@@ -117,7 +117,9 @@ internal fun BleStatusBar(onBind: () -> Unit) {
             modifier = Modifier.clickable(enabled = !binding) {
                 binding = true
                 scope.launch {
-                    if (mac.isEmpty() || !macOk) onBind() else CarApi.bleAutoBind(ctx)
+                    // 未绑定时先让应用自己从云端取地址并认证，取不到再退回手动选择
+                    val auto = CarApi.bleAutoBind(ctx)
+                    if (!auto.optBoolean("ok", false)) onBind()
                     kotlinx.coroutines.delay(3500)
                     binding = false
                     tick++

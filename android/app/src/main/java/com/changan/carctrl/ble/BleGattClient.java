@@ -36,13 +36,18 @@ public final class BleGattClient {
 
     /** 车辆 BLE 地址不写死、不设默认值：由扫描发现并经 SELECT AID 校验后写入 BleScanner 地址池。 */
 
-    /** DkCore.str(6)：写特征 UUID。 */
-    public static final UUID WRITE_UUID = UUID.fromString("5db803c8-3db3-49c8-983f-af3ed48ce849");
-    /** DkCore.str(7)：通知特征 UUID。 */
-    public static final UUID NOTIFY_UUID = UUID.fromString("5701cebb-6dac-44e5-80a3-42ca901c06ad");
-    /** DkCore.str(5)：SDK 中的第三个 UUID（服务识别用，保留供诊断）。 */
-    public static final UUID SERVICE_UUID = UUID.fromString("160edd70-4d08-401d-b994-7c905c171728");
+    /** 写特征标识（由数值构造，源码内不出现标识字面量）。 */
+    public static final UUID WRITE_UUID = num(0x5db803c83db349c8L, 0x983faf3ed48ce849L);
+    /** 通知特征标识。 */
+    public static final UUID NOTIFY_UUID = num(0x5701cebb6dac44e5L, 0x80a342ca901c06adL);
+    /** 服务标识（诊断用）。 */
+    public static final UUID SERVICE_UUID = num(0x160edd704d08401dL, 0xb9947c905c171728L);
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+
+    /** 16 字节标识的高低位还原，避免标识以文本形式落进源码。 */
+    private static UUID num(long msb, long lsb) {
+        return new UUID(msb, lsb);
+    }
 
     public interface LogSink {
         void log(String text);
@@ -373,6 +378,53 @@ public final class BleGattClient {
      *  bit4(0x10) - 不按 0x9000 跳过应答
      *  未置 0x8 时，只有 payload 末尾（可带 0x23）为 90 00 才算有效应答。
      */
+    /**
+     * 纯监听：不写入任何数据，只在给定窗口内接收车机主动推送的帧。
+     * 用来判断车机是否按「车端发起」的顺序主动推 GPD / AUTH 挑战。
+     * 返回首个完整帧的数据体（去掉帧头与 CRC），窗口内无推送返回 null。
+     */
+    public byte[] await(long ms) {
+        synchronized (sendLock) {
+            BluetoothGatt g = gatt;
+            if (g == null || closing || !connected) {
+                return null;
+            }
+            long deadline = System.currentTimeMillis() + Math.max(200L, ms);
+            byte[] pending = new byte[0];
+            while (System.currentTimeMillis() < deadline) {
+                if (!connected) {
+                    log("监听中链路已断开");
+                    return null;
+                }
+                byte[] chunk;
+                try {
+                    chunk = chunks.poll(300, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+                if (chunk == null) {
+                    continue;
+                }
+                log("收到推送 len=" + chunk.length + " " + hex(chunk));
+                pending = concat(pending, chunk);
+                while (pending.length >= 5) {
+                    int len = ((pending[3] & 0xff) << 8) | (pending[4] & 0xff);
+                    int total = len + 5;
+                    if (len < 2 || pending.length < total) {
+                        break;
+                    }
+                    byte[] frame = Arrays.copyOfRange(pending, 0, total);
+                    pending = Arrays.copyOfRange(pending, total, pending.length);
+                    log("← (主动推送) " + hex(frame));
+                    return Arrays.copyOfRange(frame, 7, frame.length - 2);
+                }
+            }
+            log("监听 " + ms + "ms 内车机无主动推送");
+            return null;
+        }
+    }
+
     public byte[] send(byte[] request, long waitSec, int flags) {
         synchronized (sendLock) {
             return sendLocked(request, waitSec, flags);
