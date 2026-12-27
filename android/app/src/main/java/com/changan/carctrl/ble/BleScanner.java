@@ -38,6 +38,8 @@ public final class BleScanner {
     public static final String K_SAVED_MAC = "vehicle_mac";
     /** 已通过车机协议校验（SELECT AID 返回 SGA）的车辆地址池，新的在前，最多保留 6 个，避免单地址被误清后永久连错。 */
     public static final String K_SAVED_MACS = "vehicle_macs";
+    /** 车机广播指纹（iBeacon uuid-major-minor）：地址随机化时靠它认同一台车。 */
+    public static final String K_BEACON = "vehicle_beacon";
     /** 车机 BLE 地址的厂商前缀（3 字节，用于首轮发现；由常量装配，不落连续字面量）。 */
     public static final String VEHICLE_OUI_PREFIX =
             String.format("%02X:%02X:%02X", 0x84, 0xC6, 0x92);
@@ -151,6 +153,27 @@ public final class BleScanner {
         return true;
     }
 
+    /** 已记住的车机广播指纹（iBeacon uuid-major-minor）；没有则空串。 */
+    public static String knownBeacon(Context ctx) {
+        if (ctx == null) return "";
+        try {
+            return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getString(K_BEACON, "");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 认证成功后把车机广播指纹一并记住：地址会变，指纹不变，下次可直接认车。 */
+    public static void bindBeacon(Context ctx, String key) {
+        if (ctx == null || key == null || key.isEmpty()) return;
+        try {
+            ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().putString(K_BEACON, key).apply();
+            SxLog.i(TAG, "已记住车机广播指纹");
+        } catch (Throwable ignored) { SxLog.quiet("BleScanner", ignored); }
+    }
+
     /**
      * 从云端车辆档案 JSON（/app2/api/user/cars 完整响应）中递归提取可能的车机 BLE MAC。
      * 不假定字段名，凡字段名含 mac/ble/bt/bluetooth 且值为合法 MAC 均收集，
@@ -224,6 +247,40 @@ public final class BleScanner {
         public long firstSeenMs;
         public long lastSeenMs;
         public int hits;
+        /** 这条广播能不能建链：地址随机化时同一个设备会有多条 adv，只有连得上的那条能当目标。 */
+        public boolean connectable;
+        /** 厂商自定义段（hex，含公司标识），用来认 iBeacon 与抓广播里的 VIN 文本。 */
+        public String manu = "";
+        /** iBeacon 指纹 uuid-major-minor：地址会变，但指纹不变，可用于长期认同一台车。 */
+        public String ibeacon = "";
+    }
+
+    /** 车机广播里 iBeacon 段的指纹（uuid-major-minor）。v 为去掉公司标识后的原始字节。 */
+    public static String ibeaconOf(byte[] v) {
+        if (v == null || v.length < 23) return "";
+        if ((v[0] & 0xFF) != 0x02 || (v[1] & 0xFF) != 0x15) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 2; i < 18; i++) sb.append(String.format("%02x", v[i]));
+        int major = ((v[18] & 0xFF) << 8) | (v[19] & 0xFF);
+        int minor = ((v[20] & 0xFF) << 8) | (v[21] & 0xFF);
+        return sb + "-" + major + "-" + minor;
+    }
+
+    /** 广播文本里是否直接带本车 VIN（部分车机把 VIN 按 ASCII 写进厂商段）。 */
+    public static boolean advertHasVin(Hit h, String vin) {
+        if (h == null || vin == null) return false;
+        String v = vin.trim().toUpperCase(Locale.ROOT);
+        if (v.length() < 8) return false;
+        StringBuilder ascii = new StringBuilder();
+        String src = (h.manu == null ? "" : h.manu) + " " + (h.uuids == null ? "" : h.uuids);
+        for (int i = 0; i + 1 < src.length(); i += 2) {
+            int a = Character.digit(src.charAt(i), 16), b = Character.digit(src.charAt(i + 1), 16);
+            if (a < 0 || b < 0) { ascii.append('\n'); continue; }
+            int c = (a << 4) | b;
+            ascii.append(c >= 32 && c < 127 ? (char) c : '\n');
+        }
+        String text = ascii.toString().toUpperCase(Locale.ROOT);
+        return text.contains(v) || text.contains(v.substring(0, 8));
     }
 
     private BleScanner() {
@@ -358,7 +415,7 @@ public final class BleScanner {
             } catch (Throwable ignored) { SxLog.quiet("BleScanner", ignored); }
             SCAN_LOCK.unlock();
         }
-        log(sink, ok ? ("车机已唤醒 " + up + " rssi=" + lastRssi[0]) : ("定向唤醒未命中 " + up));
+        log(sink, ok ? ("车机已唤醒 " + up + " rssi=" + lastRssi[0]) : ("定向唤醒未命中 " + SxLog.mac(up)));
         return ok;
     }
 
@@ -561,6 +618,27 @@ public final class BleScanner {
                 h.uuids = sb.toString();
             }
             if (name != null && !name.isEmpty()) h.name = name;
+            try { h.connectable = result.isConnectable() || h.connectable; }
+            catch (Throwable ignored) { SxLog.quiet("BleScanner", ignored); }
+            // 厂商自定义段：iBeacon 指纹 + 广播里可能直接带的 VIN 文本，都要留下来判身份
+            try {
+                android.util.SparseArray<byte[]> md = rec == null ? null : rec.getManufacturerSpecificData();
+                if (md != null && md.size() > 0) {
+                    StringBuilder mb = new StringBuilder();
+                    for (int i = 0; i < md.size(); i++) {
+                        int cid = md.keyAt(i);
+                        byte[] v = md.valueAt(i);
+                        if (mb.length() > 0) mb.append(' ');
+                        mb.append(String.format("%04x:", cid));
+                        if (v != null) for (byte b : v) mb.append(String.format("%02x", b));
+                        if (cid == 0x004C) {
+                            String bk = ibeaconOf(v);
+                            if (!bk.isEmpty()) h.ibeacon = bk;
+                        }
+                    }
+                    h.manu = mb.toString();
+                }
+            } catch (Throwable ignored) { SxLog.quiet("BleScanner", ignored); }
             // 车机广播在场记录：名称里的车型标识 / 广播服务标识 / 车机 OUI 任一命中即认为车在手机附近
             if (h.vehicleService || isVehicleName(h.name) || isVehicleOui(key)) {
                 notePresence(h.rssi, h.name);

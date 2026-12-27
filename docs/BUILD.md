@@ -12,7 +12,7 @@
 | NDK / CMake | NDK `27.3.13750724`、CMake `3.31.6` | 编译 `cpp/` 下的 glTF 解析与 GL 渲染 |
 | 签名密钥 | `local/signing/carctrl.jks`（alias `carctrl`） | 口令放 `local/signing/keystore.properties` 或环境变量 `SX_STORE_PASSWORD` / `SX_KEY_PASSWORD`，**不入 Git** |
 | 接口凭证 | `local/keys/appkeys.json` | 构建时复制为 `assets/appkeys.json`；缺失则云端接口不可用 |
-| 原生伴生库 | `local/native/libs/arm64-v8a/{libsxkey_wrapper.so,libsxdk.so}` | 数字钥匙 TLS 通道用；`libc++_shared.so` 由 NDK 提供，不要手动复制（会与 CMake 产物撞 `mergeNativeLibs`） |
+| 原生伴生库 | `local/native/libs/arm64-v8a/{libsxcark_wrapper.so,libsxcore.so}` | 数字钥匙 TLS 通道用；`libc++_shared.so` 由 NDK 提供，不要手动复制（会与 CMake 产物撞 `mergeNativeLibs`） |
 | 钥匙许可 | `local/native/assets/*.sxkey` | 随车签发，生命周期内有效 |
 
 新机器恢复工作区：把上表后五项放回 `local/` 对应路径即可，无需任何旧工程目录。

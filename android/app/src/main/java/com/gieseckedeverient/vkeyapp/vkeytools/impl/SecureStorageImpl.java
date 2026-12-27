@@ -1,4 +1,4 @@
-package com.changan.carctrl.keytls.nativebridge.impl;
+package com.gieseckedeverient.vkeyapp.vkeytools.impl;
 
 import android.content.Context;
 import java.io.File;
@@ -6,7 +6,7 @@ import java.io.File;
 /**
  * SxKey native 库通过 JNI 反调的 Java 存储类。
  *
- * libsxcark_wrapper.so 的 storageWrite/storageRead 在运行时会按固定类名调用
+ * libcywall_wrapper.so 的 storageWrite/storageRead 在运行时会按固定类名调用
  * 本包 impl 下的 SecureStorageImpl，
  * addSecureData(String,String) / getSecureDataString(String)。
  * 该类必须与原生库约定的包名、类名、签名完全一致，否则

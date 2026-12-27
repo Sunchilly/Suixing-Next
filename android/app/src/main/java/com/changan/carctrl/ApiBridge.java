@@ -122,7 +122,12 @@ public class ApiBridge {
     }
 
     // ---------- 会话 ----------
-    private String token() { return sp.getString("token", ""); }
+    private String token() {
+        String t = sp.getString("token", "");
+        // 账号态缺失但钥匙通道已登录时，先用同一账号的钥匙通道 token 试探（服务端若接受即可免二次登录）
+        if (t.isEmpty()) t = sp.getString("kc_token", "");
+        return t;
+    }
     private String carId() { return sp.getString("carId", ""); }
     private String pin() { return sp.getString("pinCode", ""); }
 
@@ -223,11 +228,18 @@ public class ApiBridge {
         try {
             if (!name.equals("login") && !name.equals("loginAll") &&
                 !name.equals("sendCode") && !name.equals("logout") && !name.equals("setPin") &&
-                !name.equals("wylLogin") && !name.equals("wylInfo") && !name.startsWith("oa") &&
-                !name.startsWith("ble")) {
+                !name.equals("kcLogin") && !name.equals("kcInfo") && !name.startsWith("oa") &&
+                !name.startsWith("ble") && !name.startsWith("feedback")) {
                 ensureToken();
             }
             switch (name) {
+                // 意见反馈：未登录也能提交，不走车辆接口鉴权
+                case "feedback": return Feedback.submit(ctx, p.optString("title", ""), p.optString("text", "")).toString();
+                case "feedbackEnv": return new JSONObject()
+                        .put("ok", true)
+                        .put("anonymous", Feedback.anonymousReady())
+                        .put("version", Feedback.appVersion(ctx))
+                        .toString();
                 // 蓝牙直连（CHANVK1 数字钥匙 + 纯 Java 协议栈）
                 case "bleInit": return BleBridge.initKey(ctx).toString();
                 case "bleImport": return BleBridge.importKey(ctx, p.optString("key", "")).toString();
@@ -252,13 +264,13 @@ public class ApiBridge {
                 case "bleSelfTest": return BleBridge.selfTest(ctx).toString();
                 case "bleExec": return BleBridge.exec(ctx, p.optString("cmd", p.optString("command", ""))).toString();
                 case "bleCloudProvision": {
-                    String gate = wylGate();
+                    String gate = kcGate();
                     return (gate.isEmpty() ? BleBridge.cloudProvision(ctx)
                             : new JSONObject().put("ok", false).put("msg", gate)).toString();
                 }
                 case "bleEnsureKey": {
-                    // 钥匙下载必须先过 wyl 令牌闸：过期就静默续期，续不上要明确提示重新登录，
-                    // 绝不能拿控车 token 去撞 registerSdk（服务端会返回 10102 Get user info failed）。
+                    // 钥匙申请只复用界面登录时已经拿到的账号登录态：不在这一步去动钥匙通道的登录或刷新，
+                    // 否则验证码/续期会和登录页抢同一份状态。没登录就直接把用户送去登录页。
                     boolean keyOk = false;
                     try {
                         com.changan.carctrl.key.DigitalKeyMaterial km =
@@ -266,13 +278,61 @@ public class ApiBridge {
                         keyOk = !p.optBoolean("force", false) && km != null && km.isValid();
                     } catch (Throwable ignored) { SxLog.quiet("ApiBridge", ignored); }
                     if (!keyOk) {
-                        String gate = wylGate();
-                        if (!gate.isEmpty()) {
-                            return new JSONObject().put("ok", false).put("needWylLogin", true)
-                                    .put("msg", gate).toString();
+                        String acct = token();
+                        if (acct == null || acct.isEmpty()) {
+                            return new JSONObject().put("ok", false).put("needKcLogin", true)
+                                    .put("msg", "请先登录后再申请蓝牙钥匙").toString();
                         }
                     }
-                    return BleBridge.ensureKey(ctx, p.optBoolean("force", false)).toString();
+                    // 先走钥匙库链路（/app2/api/dk 信封），不通再走签发通道（vkey 原生通道）
+                    JSONObject ensured;
+                    try {
+                        ensured = BleBridge.ensureKey(ctx, p.optBoolean("force", false));
+                    } catch (Throwable te) {
+                        ensured = new JSONObject().put("ok", false).put("msg", "钥匙链路异常：" + te);
+                    }
+                    diagDump("provision", ensured.toString());
+                    if (ensured.optBoolean("ok", false)) return ensured.toString();
+                    String tk2 = sp.getString("kc_token", "");
+                    String src2 = "kc";
+                    if (tk2 == null || tk2.isEmpty()) {
+                        tk2 = sp.getString("token", "");
+                        src2 = "account";
+                    }
+                    SxLog.i(TAG, "方案二 令牌 kcLen=" + sp.getString("kc_token", "").length() + " acctLen=" + sp.getString("token", "").length() + " same=" + sp.getString("kc_token", "").equals(sp.getString("token", "")) + " kcRefreshLen=" + sp.getString("kc_refresh", "").length());
+                    if (tk2 == null || tk2.isEmpty()) return ensured.toString();
+                    try {
+                        // 方案二：完整签发通道——认领优先，云端没有就提交申请单领一把新钥匙，再轮询下载
+                        final StringBuilder plog = new StringBuilder();
+                        com.changan.carctrl.cloud.CloudKeyProvisioner prov =
+                                new com.changan.carctrl.cloud.CloudKeyProvisioner(ctx, line -> {
+                                    plog.append(line).append('\n');
+                                    SxLog.i(TAG, "方案二 " + line);
+                                });
+                        com.changan.carctrl.cloud.CloudKeyProvisioner.Result r2 =
+                                prov.provision(tk2, sp.getString("vin", ""));
+                        SxLog.i(TAG, "方案二 结果 src=" + src2 + " ok=" + r2.ok + " msg=" + r2.msg
+                                + " vk1=" + (r2.chanVk1 == null ? 0 : r2.chanVk1.length()));
+                        ensured.put("fallback", "vkey:" + src2).put("fallbackMsg", r2.msg);
+                        if (r2.ok && r2.chanVk1 != null && !r2.chanVk1.isEmpty()) {
+                            try {
+                                com.changan.carctrl.key.DigitalKeyMaterial m =
+                                        new com.changan.carctrl.key.DigitalKeyRepository(ctx)
+                                                .importKey(r2.chanVk1, "cloud", r2.notBefore, r2.notAfter);
+                                ensured.put("ok", m != null)
+                                        .put("msg", m == null ? "钥匙已下载但本地导入失败"
+                                                : "已通过签发通道安装数字钥匙");
+                            } catch (Throwable ti) {
+                                SxLog.w(TAG, "方案二 导入失败", ti);
+                            }
+                        } else if (!r2.ok) {
+                            ensured.put("fallbackError", r2.msg);
+                        }
+                    } catch (Throwable t2) {
+                        SxLog.w(TAG, "方案二 异常", t2);
+                        ensured.put("fallback", "vkey:" + src2).put("fallbackError", String.valueOf(t2));
+                    }
+                    return ensured.toString();
                 }
                 case "bleAutoUnlock": return BleBridge.autoUnlock(ctx, p.optBoolean("enable", false)).toString();
                 case "bleAutoLock": return BleBridge.autoLock(ctx, p.optBoolean("enable", false)).toString();
@@ -286,6 +346,8 @@ public class ApiBridge {
                 case "bleBindMac": return BleBridge.bindMac(ctx, p.optString("mac", "")).toString();
                 case "bleClearMac": return BleBridge.clearMac(ctx).toString();
                 case "bleAutoBind": return BleBridge.startAutoBind(ctx).toString();
+        case "bleAutoFind": return BleBridge.startAutoFind(ctx).toString();
+        case "bleAutoFindStatus": return BleBridge.autoFindStatus().toString();
                 // 长效连接状态：链路是否在、RSSI、连接/断开次数、最近事件（诊断用）
                 case "bleLink": return com.changan.carctrl.ble.NearUnlockService.linkStatus(ctx).toString();
             case "v2Status": return V2Bridge.status(ctx).toString();
@@ -297,13 +359,34 @@ public class ApiBridge {
             // 开放平台网关（扫码 OAuth 凭证直连）：车况 / 控车
             case "oaStatus": return openApiStatus().toString();
             case "oaControl": return openApiControl(p.optString("cmd", "")).toString();
-            case "oaTokenInfo": {
+            case "sessionMigrate": {
+                // 历史登录只落了钥匙通道 token 的会话，这里一次性补齐账号态，避免界面显示未登录
+                String ktk = sp.getString("kc_token", "");
+                boolean moved = false;
+                if (!ktk.isEmpty() && sp.getString("token", "").isEmpty()) {
+                    sp.edit().putString("token", ktk)
+                            .putString("refresh", sp.getString("kc_refresh", ""))
+                            .putLong("expiresAt", sp.getLong("kc_exp", 0L))
+                            .apply();
+                    moved = true;
+                }
+                return new JSONObject().put("ok", true).put("moved", moved).toString();
+            }            case "oaTokenInfo": {
                 // 登录态以账号态凭证为准；开放平台凭证只作为历史兼容字段回带
                 String qt = sp.getString("qr_token", ""), qs = sp.getString("qr_secret", "");
+                // 旧会话只有钥匙通道 token 时，先补齐账号态再读（否则界面一直显示未登录）
+                if (sp.getString("token", "").isEmpty()) {
+                    String ktk0 = sp.getString("kc_token", "");
+                    if (!ktk0.isEmpty()) {
+                        sp.edit().putString("token", ktk0)
+                                .putString("refresh", sp.getString("kc_refresh", ""))
+                                .putLong("expiresAt", sp.getLong("kc_exp", 0L)).apply();
+                    }
+                }
                 String at = sp.getString("token", "");
-                // 账号 id 可能落在三处：短信登录/车辆列表写 userId、钥匙通道写 wyl_uid、扫码登录写 qr_uid
+                // 账号 id 可能落在三处：短信登录/车辆列表写 userId、钥匙通道写 kc_uid、扫码登录写 qr_uid
                 String uid = sp.getString("userId", "");
-                if (uid.isEmpty()) uid = sp.getString("wyl_uid", "");
+                if (uid.isEmpty()) uid = sp.getString("kc_uid", "");
                 if (uid.isEmpty()) uid = sp.getString("qr_uid", "");
                 if (uid.isEmpty()) uid = sp.getString("car_belong", "");
                 SxLog.i(TAG, "tokenInfo uidLen=" + uid.length());
@@ -329,7 +412,7 @@ public class ApiBridge {
                 JSONObject o = new JSONObject();
                 for (int i = 0; i < 90; i++) {
                     try {
-                        String s = com.changan.carctrl.keys.core.SxCore.INSTANCE.str(i);
+                        String s = io.github.aw1y2z.changan.data.DkCore.INSTANCE.str(i);
                         o.put("s" + i, s == null ? "" : s);
                         SxLog.i("dkDump", i + " => " + s);
                     } catch (Throwable ignored) { SxLog.quiet("ApiBridge", ignored); }
@@ -383,17 +466,17 @@ public class ApiBridge {
                 case "cyProvision": {
                     // 走完整链路：对账 → 无可认领则申请（按车主全量授权位提交）→ 轮询下载 → 本地导入。
                     // 之前这里只调 SxKeyCloud.provision（只会认领已有钥匙），云端没钥匙时永远 downloadIds=0。
-                    String gate = wylGate();
+                    String gate = kcGate();
                     return (gate.isEmpty() ? BleBridge.cloudProvision(ctx)
                             : new JSONObject().put("ok", false).put("msg", gate)).toString();
                 }
-                case "wylLogin":
-                    return wylLogin(p.optString("phone", sp.getString("phone", "")),
+                case "kcLogin":
+                    return kcLogin(p.optString("phone", sp.getString("phone", "")),
                             p.optString("code", "")).toString();
-                case "wylInfo": {
-                    String xt = sp.getString("wyl_token", "");
+                case "kcInfo": {
+                    String xt = sp.getString("kc_token", "");
                     return new JSONObject().put("hasToken", !xt.isEmpty()).put("len", xt.length())
-                            .put("expireAt", sp.getLong("wyl_exp", 0L)).toString();
+                            .put("expireAt", sp.getLong("kc_exp", 0L)).toString();
                 }
                 case "logout": return logout().toString();
                 case "cars": return cars().toString();
@@ -447,8 +530,8 @@ public class ApiBridge {
         return request(BASE + "/api/sms/sendAuthcode", "POST", form(f));
     }
 
-    /** 腕有引力车控登录（v2）：返回 data.token，SxKey registerSdk 认这个 token。 */
-    private JSONObject wylLogin(String phone, String code) throws Exception {
+    /** 钥匙通道车控登录（v2）：返回 data.token，SxKey registerSdk 认这个 token。 */
+    private JSONObject kcLogin(String phone, String code) throws Exception {
         JSONObject f = new JSONObject()
             .put("phone", phone)
             .put("verifyCode", code)
@@ -468,29 +551,31 @@ public class ApiBridge {
             out.put("tokenLen", tk.length());
             if (!tk.isEmpty()) {
                 long exp = d.optLong("expiresIn", d.optLong("expires_in", 3600));
-                sp.edit()
-                    .putString("wyl_token", tk)
-                    .putString("wyl_refresh", d.optString("refreshToken", ""))
-                    .putString("wyl_uid", d.optString("userId", ""))
-                    .putLong("wyl_exp", System.currentTimeMillis() + exp * 1000L)
-                    .apply();
+                android.content.SharedPreferences.Editor ked = sp.edit()
+                    .putString("kc_token", tk)
+                    .putString("kc_refresh", d.optString("refreshToken", ""))
+                    .putString("kc_uid", d.optString("userId", ""))
+                    .putLong("kc_exp", System.currentTimeMillis() + exp * 1000L);
+                // 只写钥匙通道自己的键：凭证方向固定为「车况通道 → 钥匙通道」，
+                // 这里绝不回写账号态，两条通道不再互相覆盖
+                ked.apply();
                 out.put("ok", true);
             }
         } else {
             out.put("ok", false).put("raw", r.toString());
         }
-        SxLog.i(TAG, "wylLogin => " + out);
+        SxLog.i(TAG, "kcLogin => " + out);
         return out;
     }
 
     /** 钥匙通道 token 是否可用（快过期时先试 refresh）；不可用时返回给用户看的原因，可用返回空串。 */
-    private String wylGate() {
-        String tk = sp.getString("wyl_token", "");
-        long exp = sp.getLong("wyl_exp", 0L);
+    private String kcGate() {
+        String tk = sp.getString("kc_token", "");
+        long exp = sp.getLong("kc_exp", 0L);
         long now = System.currentTimeMillis();
         if (tk != null && !tk.isEmpty() && exp - now > 5 * 60 * 1000L) return "";   // 常态登录：有效期内直接复用
-        String rf = sp.getString("wyl_refresh", "");
-        if (rf != null && !rf.isEmpty() && refreshWyl(rf)) return "";               // 有 refresh 就静默续期
+        String rf = sp.getString("kc_refresh", "");
+        if (rf != null && !rf.isEmpty() && refreshKc(rf)) return "";               // 有 refresh 就静默续期
         // 兜底：只要本地有 token 就先交给服务端判，不把已经登录过的用户再推回登录页
         if (tk != null && !tk.isEmpty()) return "";
         // 钥匙通道没 logged in 时不再拦人：账号态已登录就直接拿它去申请，失败由服务端给出真实原因
@@ -498,8 +583,8 @@ public class ApiBridge {
         return "登录已失效：请重新登录后再申请蓝牙钥匙";
     }
 
-    /** 用 wyl_refresh 走 OAuth 刷新，续期成功则覆盖本地 token（跟车况通道同一套刷新网关）。 */
-    private boolean refreshWyl(String rf) {
+    /** 用 kc_refresh 走 OAuth 刷新，续期成功则覆盖本地 token（跟车况通道同一套刷新网关）。 */
+    private boolean refreshKc(String rf) {
         try {
             String url = IOV + "/cac/api/v1/oauth2/refresh_token?client_id=" + kRefreshClient
                     + "&refresh_token=" + enc(rf);
@@ -509,68 +594,106 @@ public class ApiBridge {
             boolean ok = r.optString("status_code", "").equals("0") || r.optInt("code", -1) == 0;
             String nt = d.optString("access_token", "");
             if (!ok || nt.isEmpty()) return false;
-            sp.edit().putString("wyl_token", nt)
-                    .putString("wyl_refresh", d.optString("refresh_token", rf))
-                    .putLong("wyl_exp", System.currentTimeMillis() + d.optLong("expires_in", 3600) * 1000L)
+            sp.edit().putString("kc_token", nt)
+                    .putString("kc_refresh", d.optString("refresh_token", rf))
+                    .putLong("kc_exp", System.currentTimeMillis() + d.optLong("expires_in", 3600) * 1000L)
                     .apply();
-            SxLog.i(TAG, "wyl token refreshed");
+            SxLog.i(TAG, "kc token refreshed");
             return true;
         } catch (Exception e) {
-            SxLog.w(TAG, "wyl refresh failed", e);
+            SxLog.w(TAG, "kc refresh failed", e);
             return false;
         }
     }
 
     /**
-     * 一次验证码登录两条通道，并行提交。
-     * 后端对验证码是一次性消费，串行跑必然只有第一条成功、第二条被判过期，用户就会遇到
-     * 「已登录但点更新钥匙又要重新登录」。改成两条同时发出，谁先到都能各自落盘。
+     * 换号登录时清掉上一账号的会话与车辆状态：
+     * 车、钥匙、权限位都属于账号，留着就会串车、串号，车况和签发都会拿错对象。
+     */
+    private void clearCarState() {
+        SharedPreferences.Editor ed = sp.edit()
+                .remove("carId").remove("vin").remove("carName").remove("cars")
+                .remove("userId").remove("pinCode").remove("funCode")
+                .remove("token").remove("refresh").remove("expiresAt")
+                .remove("kc_token").remove("kc_refresh").remove("kc_exp");
+        for (String k : sp.getAll().keySet()) {
+            if (k != null && k.startsWith("funCode_")) ed.remove(k);
+        }
+        ed.apply();
+        SxLog.i(TAG, "换号登录：已清空上一账号的会话与车辆状态");
+    }
+
+    /**
+    /**
+     * 一次验证码登录：车况通道为主通道，钥匙通道跟随它。
+     *
+     * 两条通道不再并行抢同一个验证码、也不再互相覆盖凭证：
+     *   ① 车况通道先登录，成功即视为登录完成，界面直接进主页；
+     *   ② 车况通道成功后，钥匙通道在后台用同一凭证再试一次——服务端允许就换成钥匙侧自己的凭证，
+     *      验证码已被主通道消费导致失败时，把账号 token 镜像给钥匙通道复用，用户不必再登一次。
      */
     private JSONObject loginAll(JSONObject p) throws Exception {
         final String phone = p.optString("phone", ""), code = p.optString("code", "");
-        JSONObject app2 = null, wyl = null;
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        // 换了手机号登录：先把上一账号的会话与车辆状态清掉，否则会沿用旧 carId/VIN 去查车况、签钥匙
+        String prevPhone = sp.getString("phone", "");
+        if (!prevPhone.isEmpty() && !prevPhone.equals(phone)) clearCarState();
+
+        // 主通道：车况（账号态）登录。失败就是失败，不再拿钥匙通道去救，避免两条通道互抢验证码
+        JSONObject app2;
         try {
-            java.util.concurrent.Future<JSONObject> fa = pool.submit(new java.util.concurrent.Callable<JSONObject>() {
-                public JSONObject call() throws Exception {
-                    try { return login(new JSONObject().put("phone", phone).put("code", code)); }
-                    catch (Exception e) { return new JSONObject().put("ok", false).put("error", String.valueOf(e.getMessage())); }
-                }
-            });
-            java.util.concurrent.Future<JSONObject> fw = pool.submit(new java.util.concurrent.Callable<JSONObject>() {
-                public JSONObject call() throws Exception {
-                    try { return wylLogin(phone, code); }
-                    catch (Exception e) { return new JSONObject().put("ok", false).put("error", String.valueOf(e.getMessage())); }
-                }
-            });
-            try { app2 = fa.get(25, java.util.concurrent.TimeUnit.SECONDS); }
-            catch (Exception e) { app2 = new JSONObject().put("ok", false).put("error", "车况通道超时"); }
-            try { wyl = fw.get(25, java.util.concurrent.TimeUnit.SECONDS); }
-            catch (Exception e) { wyl = new JSONObject().put("ok", false).put("error", "钥匙通道超时"); }
-        } finally {
-            pool.shutdownNow();
+            app2 = login(new JSONObject().put("phone", phone).put("code", code));
+        } catch (Exception e) {
+            app2 = new JSONObject().put("ok", false).put("error", String.valueOf(e.getMessage()));
         }
         boolean app2Ok = app2 != null && app2.optInt("code", -1) == 0;
-        boolean wylOk = wyl != null && wyl.optBoolean("ok", false);
         JSONObject out = new JSONObject()
-            .put("ok", app2Ok || wylOk)
-            .put("app2Ok", app2Ok).put("wylOk", wylOk)
-            .put("app2Code", app2 == null ? -1 : app2.optInt("code", -1))
-            .put("wylCode", wyl == null ? -1 : wyl.optInt("code", -1));
-        if (!app2Ok && !wylOk) {
+                .put("ok", app2Ok)
+                .put("app2Ok", app2Ok)
+                .put("app2Code", app2 == null ? -1 : app2.optInt("code", -1))
+                .put("kcOk", false);
+        if (!app2Ok) {
             out.put("msg", "验证码校验失败或已过期，请重新获取");
-        } else if (!wylOk) {
-            out.put("msg", "已登录：车况/控车可用，钥匙申请复用该登录态");
-        } else if (!app2Ok) {
-            out.put("msg", "车况通道未登录；钥匙通道已登录");
+            SxLog.i(TAG, "loginAll => 主通道未通过 code=" + out.opt("app2Code"));
+            return out;
         }
-        if (app2 != null) out.put("cars", app2.opt("cars"));
-        SxLog.i(TAG, "loginAll => app2=" + app2Ok + " wyl=" + wylOk);
-        // 登录态建立后做一次设备登记（已登记过则云端直接回成功，不重复写）
-        if (app2Ok || wylOk) {
-            try { out.put("device", deviceSync()); } catch (Exception ignore) { SxLog.quiet(TAG, ignore); }
+
+        // 从通道：钥匙跟随。放到后台跑，不拖慢登录，也不改动主通道凭证
+        final String acct = sp.getString("token", "");
+        final long acctExp = sp.getLong("expiresAt", 0L);
+        Thread follow = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    JSONObject kc = kcLogin(phone, code);
+                    if (kc == null || !kc.optBoolean("ok", false)) mirrorKcToken(acct, acctExp);
+                } catch (Throwable t) {
+                    mirrorKcToken(acct, acctExp);
+                }
+            }
+        }, "kc-follow");
+        follow.setDaemon(true);
+        follow.start();
+
+        // 车辆列表：carId / VIN / funCode 全靠它落盘，进主页就能看车、控车、申请钥匙
+        try {
+            JSONObject cs = cars();
+            out.put("cars", cs.opt("data"));
+            out.put("carId", sp.getString("carId", ""));
+            out.put("vin", sp.getString("vin", ""));
+        } catch (Exception e) {
+            out.put("carsError", String.valueOf(e.getMessage()));
+            SxLog.w(TAG, "登录后补拉车辆列表失败", e);
         }
+        out.put("msg", "已登录");
+        SxLog.i(TAG, "loginAll => 主通道通过，钥匙通道跟随");
+        try { out.put("device", deviceSync()); } catch (Exception ignore) { SxLog.quiet(TAG, ignore); }
         return out;
+    }
+
+    /** 钥匙通道复用主通道凭证：只在钥匙侧没拿到自己凭证时调用，方向永远是 账号 → 钥匙。 */
+    private void mirrorKcToken(String acct, long exp) {
+        if (acct == null || acct.isEmpty()) return;
+        sp.edit().putString("kc_token", acct).putString("kc_refresh", "").putLong("kc_exp", exp).apply();
+        SxLog.i(TAG, "钥匙通道复用主通道凭证");
     }
 
     private JSONObject login(JSONObject p) throws Exception {        JSONObject f = new JSONObject()
@@ -590,10 +713,6 @@ public class ApiBridge {
             String uid = d.optString("userId", d.optString("user_id", ""));
             if (!uid.isEmpty()) ed.putString("userId", uid);
             ed.apply();
-            try {
-                JSONObject cars = cars();
-                r.put("cars", cars.opt("data"));
-            } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
         }
         return r;
     }
@@ -648,6 +767,9 @@ public class ApiBridge {
     private JSONObject cars() throws Exception {
         JSONObject r = request(withToken(BASE + "/app2/api/user/cars?type=0&token=TOKEN"), "GET", null);
         JSONArray arr = r.optJSONArray("data");
+        SxLog.i(TAG, "cars => code=" + r.opt("code") + " len=" + (arr == null ? -1 : arr.length())
+                + " tk=" + (sp.getString("token", "").isEmpty() ? "kc" : "app2")
+                + " msg=" + r.optString("msg", r.optString("message", "")));
         if (arr != null && arr.length() > 0) {
             // 昵称来自云端车辆列表，每位用户不同；多车时优先匹配当前 carId，避免取错昵称
             String cid = carId();
@@ -659,7 +781,7 @@ public class ApiBridge {
                 String id = o.optString("carId", o.optString("id", ""));
                 if (!cid.isEmpty() && cid.equals(id)) { c = o; break; }
             }
-            String nick = firstNonEmpty(c, "carName", "nickName", "nickname", "vehicleName");
+            String tryNick = firstNonEmpty(c, "carName", "nickName", "nickname", "vehicleName");
             String uid = firstNonEmpty(c, "userId", "user_id", "ownerId", "memberId", "memberUserId", "uid");
             if (uid.isEmpty()) uid = firstNonEmpty(r, "userId", "user_id", "ownerId", "memberId", "uid");
             if (uid.isEmpty()) {
@@ -667,14 +789,20 @@ public class ApiBridge {
                 if (bg.length() >= 6 && bg.matches("[0-9]+")) uid = bg;
             }
             if (!uid.isEmpty()) sp.edit().putString("userId", uid).apply();
-            SharedPreferences.Editor ed = sp.edit()
-                .putString("carId", cid.isEmpty() ? c.optString("carId", c.optString("id", "")) : cid);
-            String curVin = sp.getString("vin", "");
-            if (curVin.isEmpty()) {
-                curVin = c.optString("vin", "");
-                if (!curVin.isEmpty()) ed.putString("vin", curVin);
+            // 当前 carId 必须来自这次的车辆列表：换号/换车后旧 carId 留着会去查别人车，
+            // 所以列表里没有它就改用列表第一辆，并把 VIN 一起纠正（VIN 是钥匙签发与权限位的键）。
+            String pickedId = c.optString("carId", c.optString("id", ""));
+            String pickedVin = c.optString("vin", "");
+            boolean keepCurrent = !cid.isEmpty() && cid.equals(pickedId);
+            SharedPreferences.Editor ed = sp.edit();
+            String useId = keepCurrent ? cid : pickedId;
+            if (!useId.isEmpty()) ed.putString("carId", useId);
+            String oldVin = sp.getString("vin", "");
+            if (!pickedVin.isEmpty() && !pickedVin.equals(oldVin)) {
+                ed.putString("vin", pickedVin);
+                if (!keepCurrent) ed.remove("vin_" + oldVin);
             }
-            if (!nick.isEmpty()) ed.putString("carName", nick);
+            if (!tryNick.isEmpty()) ed.putString("carName", tryNick);
             // 服务端按 VIN/配置码下发 funCode：为每辆车单独缓存，切车/配置变更后按 VIN 取用
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.optJSONObject(i);
@@ -703,6 +831,10 @@ public class ApiBridge {
     private JSONObject status(JSONObject p) throws Exception {
         String cid = p.optString("carId", "");
         if (!cid.isEmpty()) { sp.edit().putString("carId", cid).apply(); }
+        // 本地没有 carId（例如登录只落了 token）时，先用当前 token 拉一次车辆列表补全，避免误报未登录
+        if (carId().isEmpty() && !token().isEmpty()) {
+            try { cars(); } catch (Exception e) { SxLog.w(TAG, "status 补拉车辆列表失败", e); }
+        }
         if (carId().isEmpty()) throw new Exception("未获取到车辆 carId，请重新登录");
         String q = "/appserver/api/index/getCarData?carId=" + enc(carId()) +
             "&loading=false&ErrorAutoProjectile=false&token=TOKEN";
@@ -791,6 +923,61 @@ public class ApiBridge {
      * 车况统一入口：有扫码授权先读开放平台；结构不认识或失败才回退云端主通道（原逻辑不动）。
      * 这样只扫码、没做短信登录的用户也能看车况；字段不认识时不会把页面刷成空白。
      */
+    /**
+     * 签发通道：认领优先，云端没有就提交申请单领一把新钥匙，再轮询下载。
+     * 全程只复用账号登录码，不另起登录；每步返回落盘到 files/provision.json 便于车边取证。
+     */
+    private JSONObject provisionByIssue(String token, String source) {
+        JSONObject o = new JSONObject();
+        StringBuilder plog = new StringBuilder();
+        try {
+            if (token == null || token.isEmpty()) {
+                return o.put("ok", false).put("msg", "登录状态无效，请先登录");
+            }
+            com.changan.carctrl.cloud.CloudKeyProvisioner prov =
+                    new com.changan.carctrl.cloud.CloudKeyProvisioner(ctx, line -> {
+                        plog.append(line).append('\n');
+                        SxLog.i(TAG, "签发 " + line);
+                    });
+            com.changan.carctrl.cloud.CloudKeyProvisioner.Result r =
+                    prov.provision(token, sp.getString("vin", ""));
+            SxLog.i(TAG, "签发 结果 src=" + source + " ok=" + r.ok + " msg=" + r.msg
+                    + " vk1=" + (r.chanVk1 == null ? 0 : r.chanVk1.length()));
+            o.put("src", "issue:" + source).put("ok", r.ok).put("msg", r.msg);
+            if (r.ok && r.chanVk1 != null && !r.chanVk1.isEmpty()) {
+                try {
+                    com.changan.carctrl.key.DigitalKeyMaterial m =
+                            new com.changan.carctrl.key.DigitalKeyRepository(ctx)
+                                    .importKey(r.chanVk1, "cloud", r.notBefore, r.notAfter);
+                    o.put("ok", m != null)
+                            .put("msg", m == null ? "钥匙已下发但本地导入失败" : "钥匙已下发并安装");
+                } catch (Throwable ti) {
+                    SxLog.w(TAG, "签发 导入失败", ti);
+                    o.put("ok", false).put("msg", "钥匙导入失败：" + ti);
+                }
+            }
+            o.put("log", plog.toString());
+        } catch (Throwable t) {
+            try {
+                o.put("ok", false).put("msg", "签发通道异常：" + t).put("log", plog.toString());
+            } catch (Throwable ignored) { SxLog.quiet(TAG, ignored); }
+        }
+        return o;
+    }
+
+    /** 诊断落盘：把一次调用的完整返回写到外部私有目录 status/provision.json，便于 adb pull 取证。 */
+    private void diagDump(String name, String content) {
+        try {
+            java.io.File dir = ctx.getExternalFilesDir(null);
+            if (dir == null) dir = ctx.getFilesDir();
+            if (!dir.exists()) dir.mkdirs();
+            java.io.File f = new java.io.File(dir, name + ".json");
+            java.io.FileOutputStream fo = new java.io.FileOutputStream(f);
+            fo.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            fo.close();
+        } catch (Throwable ignored) { SxLog.quiet(TAG, ignored); }
+    }
+
     private JSONObject statusSmart(JSONObject p) throws Exception {
         if (!sp.getString("qr_token", "").isEmpty()) {
             String cid = p.optString("carId", carId());
@@ -818,6 +1005,7 @@ public class ApiBridge {
         out.put("src", "app2");
         // 车况页以 ok 判定成败，账号态通道这里补齐，避免有数据仍被判失败
         JSONObject car = out.optJSONObject("carStatus");
+        if (car != null) diagDump("status", car.toString());
         boolean good = car != null && car.length() > 0
                 && (out.opt("code") == null || out.optInt("code", -1) == 0);
         out.put("ok", good);

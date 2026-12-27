@@ -56,7 +56,7 @@ import org.json.JSONObject
  * 与车况/控车/钥匙链路共用同一份登录态。
  *
  * 版式与主界面同一套语言：冷白底、22dp 大卡、品牌蓝单色强调、标题—说明—表单三级信息。
- * 手机号一栏明确写出「已注册引力域的号码」，首次登录必须勾选协议才能继续，
+ * 手机号一栏明确写出「已注册长安汽车 App 的号码」，首次登录必须勾选协议才能继续，
  * 协议里写清独立开发、非官方、自担风险与开源许可。
  */
 @Composable
@@ -73,6 +73,7 @@ fun LoginPage(onClose: () -> Unit, onLoggedIn: () -> Unit) {
     var countdown by remember { mutableIntStateOf(0) }
     var agreed by remember { mutableStateOf(prefs.getBoolean("login_agreed", false)) }
     var showLegal by remember { mutableStateOf(false) }
+    var showFeedback by remember { mutableStateOf(false) }
 
     suspend fun call(name: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         try {
@@ -124,7 +125,7 @@ fun LoginPage(onClose: () -> Unit, onLoggedIn: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(7.dp))
             Text(
-                "用已在「长安引力域」注册并绑定车辆的手机号登录。车况、控车、蓝牙钥匙共用这一个账号，登录一次即可。",
+                "用已在长安汽车 App 注册并绑定该车的手机号登录。车况、控车、蓝牙钥匙共用这一个账号，登录一次即可。",
                 fontSize = 12.5.sp, lineHeight = 19.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -134,7 +135,7 @@ fun LoginPage(onClose: () -> Unit, onLoggedIn: () -> Unit) {
             SxCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { SxSectionTitle("手机号") }
-                    Text("需为长安汽车 / 引力域注册号码", fontSize = 11.sp, maxLines = 1,
+                    Text("需为长安汽车 App 注册号码", fontSize = 11.sp, maxLines = 1,
                             softWrap = false,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -255,11 +256,17 @@ fun LoginPage(onClose: () -> Unit, onLoggedIn: () -> Unit) {
                 fontSize = 10.5.sp, lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
             )
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(10.dp))
+            Text("登录遇到问题？意见反馈", fontSize = 11.5.sp, color = SxTokens.brand,
+                modifier = Modifier.clickable { showFeedback = true })
+            Spacer(Modifier.height(20.dp))
         }
 
         if (showLegal) {
             LegalPage(onClose = { showLegal = false })
+        }
+        if (showFeedback) {
+            com.changan.carctrl.ui.feature.mine.FeedbackDialog(ctx, onClose = { showFeedback = false })
         }
     }
 }

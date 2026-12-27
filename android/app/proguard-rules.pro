@@ -25,11 +25,13 @@
 -keep class com.changan.carctrl.cloud.** { *; }
 
 # ---- 3. 按字符串反射定位的钥匙工具类（类名、方法名、构造器都要在）----
-# 这三处包名是原生库 RegisterNatives 与静态 JNI 符号里写死的前缀，
+# 以下包名是原生库 RegisterNatives 与静态 JNI 符号里写死的前缀，
 # 类名或方法名一旦被 R8 改动，运行时会 NoSuchMethodError / UnsatisfiedLinkError。
--keep class com.changan.carctrl.keynative.** { *; }
 -keep class com.changan.carctrl.keytls.nativebridge.** { *; }
--keep class com.changan.carctrl.keys.core.** { *; }
+-keep class com.gieseckedeverient.** { *; }
+-keep class com.com.forpro.** { *; }
+-keep class io.github.aw1y2z.** { *; }
+
 
 # 反射调用需要保留泛型签名与注解信息
 -keepattributes Signature
@@ -46,3 +48,4 @@
 # 不打印 R8 的缺类告警，但保留可读的映射文件便于排查
 -dontwarn org.json.**
 -dontwarn javax.annotation.**
+

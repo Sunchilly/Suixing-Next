@@ -7,11 +7,11 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.util.Log;
 
-import com.changan.carctrl.keynative.SXCARKController;
-import com.changan.carctrl.keytls.nativebridge.impl.SecureStorageImpl;
+import com.com.forpro.guard.handlers.CYWALLController;
+import com.gieseckedeverient.vkeyapp.vkeytools.impl.SecureStorageImpl;
 
 /**
- * SxKey 门面：优先使用我们自己的 JNI 类（直接绑定 libsxcark_wrapper.so，
+ * SxKey 门面：优先使用我们自己的 JNI 类（直接绑定 libcywall_wrapper.so，
  * 不再依赖外部 dex），native 不可用时降级到纯 Java 实现。
  */
 public final class SxKey {
@@ -20,7 +20,7 @@ public final class SxKey {
 
     private final Context ctx;
     private final JavaSxKey java;
-    private final SXCARKController nativeCy = new SXCARKController();
+    private final CYWALLController nativeCy = new CYWALLController();
     private boolean nativeMode;
     private final boolean nativeCandidate;
     private final Object initLock = new Object();
@@ -47,14 +47,21 @@ public final class SxKey {
                 }
             }
         }
-        this.nativeCandidate = SXCARKController.isLoaded() && primaryAbi.startsWith("arm") && !hasX86Abi;
+        this.nativeCandidate = CYWALLController.isLoaded() && primaryAbi.startsWith("arm") && !hasX86Abi;
         // 真机 arm64 直接走原生引擎；初始化失败（rc!=0 或异常）时 init() 会回退 Java。
         this.nativeMode = nativeCandidate;
         startNativeProbe();
     }
 
-    /** 在子进程试跑 SxKey 初始化，结果写入 sxkey_probe 首选项。 */
+    /** 是否启用子进程探针（默认关闭：多进程共用原生引擎会互相干扰）。 */
+    private static final boolean NO_SUBPROCESS_PROBE = true;
+
     private void startNativeProbe() {
+        // 探针子进程与主进程同时持有同一套原生引擎（同一 store.db）会让初始化返回错误码，
+        // 因此默认不再起子进程，改为在使用方进程内直接初始化。
+        if (NO_SUBPROCESS_PROBE) {
+            return;
+        }
         if (!nativeCandidate) {
             return;
         }
@@ -104,11 +111,11 @@ public final class SxKey {
     }
 
     public String backend() {
-        return nativeMode ? "SXKey native (libsxcark_wrapper.so)" : "SxKey Java fallback";
+        return nativeMode ? "SXKey native (libcywall_wrapper.so)" : "SxKey Java fallback";
     }
 
     public String lastError() {
-        return nativeMode ? SXCARKController.loadError() : java.lastError();
+        return nativeMode ? CYWALLController.loadError() : java.lastError();
     }
 
     /** 复制 license、初始化安全引擎；返回 0 表示就绪。 */
@@ -129,14 +136,14 @@ public final class SxKey {
                 return 0;
             }
             String dir = ctx.getFilesDir().getAbsolutePath();
-            String license = seed == null ? "license-prod.sxkey" : seed.licenseName();
+            String license = seed == null ? "license-prod.cywall" : seed.licenseName();
             try {
                 if (nativeCandidate && !nativeMode && awaitProbe(log)) {
                     nativeMode = true;
                 }
                 if (nativeMode) {
-                    int rc = nativeCy.SXCARKWrapperInit(dir, new android.content.ContextWrapper(ctx), license);
-                    log.append("SXCARKWrapperInit rc=0x").append(Integer.toHexString(rc)).append(';');
+                    int rc = nativeCy.CYWALLWrapperInit(dir, new android.content.ContextWrapper(ctx), license);
+                    log.append("CYWALLWrapperInit rc=0x").append(Integer.toHexString(rc)).append(';');
                     if (rc != 0) {
                         // native 初始化失败（例如 x86 模拟器无 ARM VM），切 Java 路径
                         nativeMode = false;
@@ -227,7 +234,7 @@ public final class SxKey {
     public String getVersion() {
         if (nativeMode) {
             try {
-                return nativeCy.SXCARKWrapperGetVersion();
+                return nativeCy.CYWALLWrapperGetVersion();
             } catch (Throwable ignored) { SxLog.quiet("SxKey", ignored); }
         }
         return "java-1.0";

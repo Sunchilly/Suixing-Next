@@ -2,22 +2,22 @@
  * SxKey TLS 门面：按原生库 RegisterNatives 约定的全限定类名与签名做 JNI 绑定声明。
  * ------------------------------------------------------------
  * 本类只承载 JNI 方法签名与少量值对象；TLS 握手、密钥协商与证书校验全部在
- * libsxcark_wrapper.so 内完成，本仓库不包含该原生库。
+ * libcywall_wrapper.so 内完成，本仓库不包含该原生库。
  * 类名与包名由原生侧按全限定名绑定，改动会导致运行期绑定失败，请勿重命名。
  */
-package com.changan.carctrl.keytls.nativebridge.sxcarktls;
+package com.gieseckedeverient.vkeyapp.vkeytools.cywalltls;
 
 import android.content.Context;
 import android.content.ContextWrapper;
-import com.changan.carctrl.keytls.nativebridge.sxcarktls.tls.ConnectionInfoObject;
+import com.gieseckedeverient.vkeyapp.vkeytools.cywalltls.tls.ConnectionInfoObject;
 
-public final class SxCarkWrapper {
+public final class CyWallWrapper {
     public static final int SXKey_SUCCESS = 0;
-    private static final SxCarkWrapper mInstance = new SxCarkWrapper();
+    private static final CyWallWrapper mInstance = new CyWallWrapper();
 
-    public static synchronized SxCarkWrapper getInstance() {
-        SxCarkWrapper sxKeyWrapper;
-        synchronized (SxCarkWrapper.class) {
+    public static synchronized CyWallWrapper getInstance() {
+        CyWallWrapper sxKeyWrapper;
+        synchronized (CyWallWrapper.class) {
             sxKeyWrapper = mInstance;
         }
         return sxKeyWrapper;
@@ -43,7 +43,7 @@ public final class SxCarkWrapper {
 
     public native int reset();
 
-    public native SxCarkSetupResult setup();
+    public native CyWallSetupResult setup();
 
     public native int tlsClose(int i);
 

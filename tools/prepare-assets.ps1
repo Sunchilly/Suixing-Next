@@ -1,6 +1,9 @@
 # 构建前资源准备：把仓库真源（web/ 与 local/native/）铺到 android 模块的打包目录。
 # 本地与 GitHub Actions 共用：pwsh -File tools\prepare-assets.ps1
 # 私密件（应用凭证）不写入仓库，由环境变量 SX_APPKEYS_JSON 注入或本地已存在则保留。
+#
+# 关键：仓库真源里原生库与许可材料一律用中性文件名，打包目录必须换成库内置的原名，
+# 否则原生侧按原名找不到文件，初始化会直接失败（完整性校验不过）。
 [CmdletBinding()]
 param()
 
@@ -10,15 +13,15 @@ $assets = Join-Path $root 'android/app/src/main/assets'
 $libs = Join-Path $root 'android/app/src/main/libs'
 
 function New-Dir([string]$p) { if (-not (Test-Path $p)) { New-Item -ItemType Directory -Path $p -Force | Out-Null } }
-function Copy-All([string]$src, [string]$dst) {
-    if (-not (Test-Path $src)) { return 0 }
-    New-Dir $dst
-    $n = 0
-    Get-ChildItem -LiteralPath $src -Force | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force
-        $n++
-    }
-    return $n
+
+# 真源文件名 -> 打包文件名（原生侧按原名读取）
+$assetRename = @{
+    'license-prod.sxkey'                                                       = 'license-prod.cywall'
+    '440ACCEE28AC5E0BDC5D461F17FEFB2080D0244678B9C3E345407EBB451D2041.sxkey' = '440ACCEE28AC5E0BDC5D461F17FEFB2080D0244678B9C3E345407EBB451D2041.cywall'
+}
+$libRename = @{
+    'libsxcark_wrapper.so' = 'libcywall_wrapper.so'
+    'libsxcore.so'         = 'libdkcore.so'
 }
 
 New-Dir $assets
@@ -30,25 +33,38 @@ New-Dir $libs
 $glb = Get-ChildItem -LiteralPath (Join-Path $root 'web/3D') -Filter *.glb -File -ErrorAction SilentlyContinue
 if ($glb) { $glb | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $assets '3D') -Force } }
 
-# 原生库与证书材料
+# 钥匙许可材料：先清掉打包目录里的旧副本，再按真源重建（避免旧命名残留）
+Get-ChildItem -LiteralPath $assets -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -in '.cywall', '.sxkey' } |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
+$nrCount = 0
+$keyAssets = Join-Path $root 'local/native/assets'
+if (Test-Path $keyAssets) {
+    Get-ChildItem -LiteralPath $keyAssets -File -Force | ForEach-Object {
+        $dstName = if ($assetRename.ContainsKey($_.Name)) { $assetRename[$_.Name] } else { $_.Name }
+        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $assets $dstName) -Force
+        $nrCount++
+    }
+}
+
+# 原生库：同样先清空打包目录里的 so，再从真源按原名重建
 # 注意：libc++_shared.so 由 NDK 与 -DANDROID_STL=c++_shared 提供，复制进来会与 CMake 产物在
 # mergeNativeLibs 阶段撞成「2 files found with path lib/arm64-v8a/libc++_shared.so」，因此跳过。
-function Copy-Libs([string]$src, [string]$dst) {
-    if (-not (Test-Path $src)) { return 0 }
-    New-Dir $dst
-    $n = 0
-    Get-ChildItem -LiteralPath $src -Recurse -File -Force | ForEach-Object {
+Get-ChildItem -LiteralPath $libs -Recurse -File -Filter *.so -ErrorAction SilentlyContinue |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
+$libCount = 0
+$libSrc = Join-Path $root 'local/native/libs'
+if (Test-Path $libSrc) {
+    Get-ChildItem -LiteralPath $libSrc -Recurse -File -Force | ForEach-Object {
         if ($_.Name -eq 'libc++_shared.so') { return }
-        $rel = [System.IO.Path]::GetRelativePath($src, $_.DirectoryName)
-        $target = if ($rel -eq '.') { $dst } else { Join-Path $dst $rel }
-        New-Dir $target
-        Copy-Item -LiteralPath $_.FullName -Destination $target -Force
-        $n++
+        $rel = [System.IO.Path]::GetRelativePath($libSrc, $_.DirectoryName)
+        $dstDir = if ($rel -eq '.') { $libs } else { Join-Path $libs $rel }
+        New-Dir $dstDir
+        $dstName = if ($libRename.ContainsKey($_.Name)) { $libRename[$_.Name] } else { $_.Name }
+        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $dstDir $dstName) -Force
+        $libCount++
     }
-    return $n
 }
-$libCount = Copy-Libs (Join-Path $root 'local/native/libs') $libs
-$nrCount = Copy-All (Join-Path $root 'local/native/assets') $assets
 
 # 应用级凭证：CI 由 Secrets 传入；本地已有文件则保留不动
 $injected = $false

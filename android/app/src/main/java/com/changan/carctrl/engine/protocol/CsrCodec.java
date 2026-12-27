@@ -3,7 +3,7 @@ package com.changan.carctrl.engine.protocol;
 import java.nio.charset.StandardCharsets;
 
 /**
- * CSR 明文组装（对应引擎原生实现）。
+ * CSR 明文组装。
  * 仅做 TLV 拼接，不做 RSA 签名（RSA 交给 SxKey/Android 标准库）。
  */
 public final class CsrCodec {

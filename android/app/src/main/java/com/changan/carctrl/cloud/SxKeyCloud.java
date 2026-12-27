@@ -7,9 +7,9 @@ import android.content.ContextWrapper;
 import android.util.Log;
 
 import com.changan.carctrl.key.DigitalKeyRepository;
-import com.changan.carctrl.keynative.SXCARKController;
-import com.changan.carctrl.keytls.nativebridge.sxcarktls.SxCarkWrapper;
-import com.changan.carctrl.keytls.nativebridge.sxcarktls.tls.ConnectionInfoObject;
+import com.com.forpro.guard.handlers.CYWALLController;
+import com.gieseckedeverient.vkeyapp.vkeytools.cywalltls.CyWallWrapper;
+import com.gieseckedeverient.vkeyapp.vkeytools.cywalltls.tls.ConnectionInfoObject;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -20,7 +20,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.changan.carctrl.keys.core.SxCore;
+import io.github.aw1y2z.changan.data.DkCore;
 
 /**
  * SxKey 云端钥匙编排：
@@ -38,8 +38,8 @@ public final class SxKeyCloud {
     private static final String TAG = "SxKeyCloud";
 
     private final Context ctx;
-    private final SXCARKController engine = new SXCARKController();
-    private final SxCarkWrapper tls = SxCarkWrapper.getInstance();
+    private final CYWALLController engine = new CYWALLController();
+    private final CyWallWrapper tls = CyWallWrapper.getInstance();
 
     private String host;
     private String path;
@@ -51,7 +51,7 @@ public final class SxKeyCloud {
 
     private static String str(int i) {
         try {
-            String s = SxCore.INSTANCE.str(i);
+            String s = DkCore.INSTANCE.str(i);
             return s == null ? "" : s;
         } catch (Throwable t) {
             return "";
@@ -67,7 +67,7 @@ public final class SxKeyCloud {
         license = str(13);
         if (host.isEmpty()) host = "dck3.iov.changan.com.cn";
         if (path.isEmpty()) path = "/vkey/appsvr/appsvr/v2/";
-        if (license.isEmpty()) license = "license-prod.sxkey";
+        if (license.isEmpty()) license = "license-prod.cywall";
         try {
             File f = new File(ctx.getFilesDir(), license);
             if (!f.exists()) {
@@ -82,8 +82,8 @@ public final class SxKeyCloud {
             log("license 复制失败：" + t);
         }
         String dir = ctx.getFilesDir().getAbsolutePath();
-        int rc = engine.SXCARKWrapperInit(dir, new ContextWrapper(ctx), license);
-        log("SXCARKWrapperInit rc=" + rc);
+        int rc = engine.CYWALLWrapperInit(dir, new ContextWrapper(ctx), license);
+        log("CYWALLWrapperInit rc=" + rc);
         try {
             int irc = tls.initSxKey(ctx, license);
             log("tls.initialize rc=" + irc);
@@ -99,7 +99,7 @@ public final class SxKeyCloud {
         String id = "";
         for (int i = 0; i < 3 && id.isEmpty(); i++) {
             try {
-                String v = engine.SXCARKWrapperGetSXCARKId();
+                String v = engine.CYWALLWrapperGetCYWALLId();
                 if (v != null) id = v;
             } catch (Throwable t) {
                 log("getSXKeyId 异常：" + t);

@@ -66,6 +66,8 @@ internal fun BleStatusBar(onBind: () -> Unit) {
     val mac = jstr(s, "vehicleMac")
     val macOk = s?.optBoolean("macIsVehicle", true) ?: true
     val err = jstr(s, "lastError")
+    val findRunning = s?.optBoolean("autoFindRunning", false) ?: false
+    val findNote = jstr(s, "autoFindNote")
 
     val dot = when {
         ready -> SxTokens.ok
@@ -89,8 +91,9 @@ internal fun BleStatusBar(onBind: () -> Unit) {
             "，绑定真实地址后可直连"
         !macOk -> "填的地址不像车机，点下方「车机蓝牙地址」重填或清除"
         mac.isNotEmpty() -> "已绑定车机地址 · 点右侧或点此刷新"
+        findRunning -> findNote.ifEmpty { "正在扫描并逐个地址确认…" }
         err.isNotEmpty() -> err
-        else -> "点此刷新，或到下方「车机蓝牙地址」填一次真实地址"
+        else -> "点右侧「连接」自动找车，或到下方手填一次地址"
     }
 
     Row(
@@ -111,16 +114,36 @@ internal fun BleStatusBar(onBind: () -> Unit) {
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            if (binding) "连接中…" else if (ready) "已连" else "连接",
+            when {
+                findRunning || binding -> "查找中…"
+                ready -> "已连"
+                else -> "连接"
+            },
             fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
-            color = if (binding) MaterialTheme.colorScheme.onSurfaceVariant else SxTokens.bleAccent,
-            modifier = Modifier.clickable(enabled = !binding) {
+            color = if (findRunning || binding) MaterialTheme.colorScheme.onSurfaceVariant else SxTokens.bleAccent,
+            modifier = Modifier.clickable(enabled = !binding && !findRunning) {
                 binding = true
                 scope.launch {
-                    // 未填地址时先提示去填；填好了点这里就按该地址建链认证
-                    val auto = CarApi.bleAutoBind(ctx)
-                    if (!auto.optBoolean("ok", false)) onBind()
-                    kotlinx.coroutines.delay(3500)
+                    if (mac.isEmpty()) {
+                        // 没有地址：先自动找车（扫描 + 逐地址下探），找到就直接绑定并认证
+                        CarApi.bleAutoFind(ctx)
+                        var n = 0
+                        while (n++ < 80) {
+                            kotlinx.coroutines.delay(1500)
+                            val s2 = CarApi.bleStatus(ctx)
+                            if (!s2.optBoolean("autoFindRunning", false)) {
+                                val note = jstr(s2, "autoFindNote")
+                                if (note.isNotEmpty()) toast(ctx, note)
+                                if (jstr(s2, "vehicleMac").isEmpty()) onBind()
+                                break
+                            }
+                        }
+                    } else {
+                        // 已有地址：按该地址建链认证
+                        val auto = CarApi.bleAutoBind(ctx)
+                        if (!auto.optBoolean("ok", false)) onBind()
+                        kotlinx.coroutines.delay(3500)
+                    }
                     binding = false
                     tick++
                 }
@@ -141,19 +164,27 @@ internal fun fmtBleDist(m: Double): String = when {
 
 @Composable
 internal fun CmdButton(c: Cmd, busy: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Column(
+    Box(
         modifier.clip(RoundedCornerShape(SxTokens.radiusSmall))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
             .clickable(enabled = !busy) { onClick() }
-            .padding(vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(vertical = 14.dp)
     ) {
-        Text(
-            c.label, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-            color = if (busy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-        )
-        if (busy) Text("下发中…", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else if (c.warn) Text("需确认", fontSize = 9.sp, color = SxTokens.statusAccent)
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                c.label, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                color = if (busy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+            )
+            if (busy) Text("下发中…", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        // 需二次确认的指令用右上角小点标记，点下时弹确认框；不在按钮里塞第二行文字
+        if (c.warn && !busy) {
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 9.dp)
+                    .size(5.dp)
+                    .background(SxTokens.statusAccent.copy(alpha = 0.5f), CircleShape)
+            )
+        }
     }
 }
 

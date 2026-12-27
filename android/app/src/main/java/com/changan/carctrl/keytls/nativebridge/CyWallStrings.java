@@ -1,12 +1,12 @@
 package com.changan.carctrl.keytls.nativebridge;
 
-import com.changan.carctrl.keys.core.SxCore;
+import io.github.aw1y2z.changan.data.DkCore;
 
-/** libsxcore.so 内置字符串表的 Java 访问（带缓存、native 不可用时给保守默认值）。 */
-public final class SxKeyStrings {
+/** libdkcore.so 内置字符串表的 Java 访问（带缓存、native 不可用时给保守默认值）。 */
+public final class CyWallStrings {
     private static final String[] CACHE = new String[64];
 
-    private SxKeyStrings() {
+    private CyWallStrings() {
     }
 
     public static String str(int i) {
@@ -14,7 +14,7 @@ public final class SxKeyStrings {
         String s = CACHE[i];
         if (s != null) return s;
         try {
-            s = SxCore.INSTANCE.str(i);
+            s = DkCore.INSTANCE.str(i);
         } catch (Throwable t) {
             s = null;
         }
@@ -24,12 +24,12 @@ public final class SxKeyStrings {
     }
 
     public static boolean isNativeReady() {
-        return SxCore.isLoaded();
+        return DkCore.isLoaded();
     }
 
     private static String fallback(int i) {
         switch (i) {
-            case 13: return "license-prod.sxkey";
+            case 13: return "license-prod.cywall";
             case 44: return "com.changan." + "uni";
             case 47: return "dck3.iov.changan.com.cn";
             case 48: return "/vkey/appsvr/appsvr/v2/";

@@ -72,6 +72,7 @@ fun ControlPage(
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf("") }
     var macPicker by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Cmd?>(null) }
 
     // 与车/云端相关的状态在 ViewModel；正在下发的按钮高亮是纯交互态，留在本地
     val vm = remember {
@@ -80,6 +81,17 @@ fun ControlPage(
     }
     val ui by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.start(ctx) }
+
+    val runCmd: (Cmd) -> Unit = { c ->
+        busy = c.cmd
+        scope.launch {
+            val r = CarApi.control(ctx, c.cmd)
+            busy = ""
+            val ok = r.optBoolean("ok", false)
+            toast(ctx, if (ok) "${c.label}已下发" else "${c.label}失败：" +
+                jstr(r, "msg", "error").ifEmpty { "车辆未响应" })
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
@@ -101,14 +113,7 @@ fun ControlPage(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { c ->
                         CmdButton(c, busy == c.cmd, Modifier.weight(1f)) {
-                            busy = c.cmd
-                            scope.launch {
-                                val r = CarApi.control(ctx, c.cmd)
-                                busy = ""
-                                val ok = r.optBoolean("ok", false)
-                                toast(ctx, if (ok) "${c.label}已下发" else "${c.label}失败：" +
-                                    jstr(r, "msg", "error").ifEmpty { "车辆未响应" })
-                            }
+                            if (c.warn) pending = c else runCmd(c)
                         }
                     }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -132,7 +137,7 @@ fun ControlPage(
                 )
             }
             Spacer(Modifier.height(4.dp))
-            Text("与引力域 App 里设置的 4~6 位数字一致，云端控车会随指令校验", fontSize = 10.sp,
+            Text("与长安汽车 App 里设置的 4~6 位数字一致，云端控车会随指令校验", fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (pinDlg) {
                 var txt by remember { mutableStateOf("") }
@@ -228,12 +233,13 @@ fun ControlPage(
                 Column(Modifier.weight(1f)) {
                     Text("车机蓝牙地址", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
                     Text(
-                        if (ui.macBound.isEmpty()) "未绑定 · 点此填写车机真实蓝牙地址"
+                        if (ui.macBound.isEmpty()) "未绑定 · 上方「连接」可自动找车，或点此手填"
                         else "已绑定车机地址 · 点按可改",
                         fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Text("填写 ›", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (ui.macBound.isEmpty()) "找车 ›" else "填写 ›",
+                    fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(10.dp))
             Text(ui.bleText, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -249,7 +255,7 @@ fun ControlPage(
                     val r = CarApi.bleProvision(ctx)
                     provisioning = false
                     val ok = r.optBoolean("ok", false)
-                    val needLogin = r.optBoolean("needWylLogin", false)
+                    val needLogin = r.optBoolean("needKcLogin", false)
                     toast(ctx, if (ok) "钥匙已就绪" else "开通失败：" + jstr(r, "msg", "error").ifEmpty { "云端未签发" })
                     if (ok) {
                         vm.markProvisioned()
@@ -342,6 +348,26 @@ fun ControlPage(
             )
         }
         Spacer(Modifier.height(4.dp))
+    }
+
+    val p = pending
+    if (p != null) {
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(p.label, fontSize = 16.sp) },
+            text = {
+                Text(
+                    "这条指令会立即作用于车辆，确认现在执行？",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { pending = null; runCmd(p) }) { Text("确认下发") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pending = null }) { Text("取消") }
+            }
+        )
     }
 }
 

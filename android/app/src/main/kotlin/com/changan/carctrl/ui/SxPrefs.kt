@@ -54,12 +54,28 @@ object SxPrefs {
             .putString("pin", s.trim().take(6)).apply()
     }
 
-    /** 油箱容量（L）：满油续航与油量百分比都按它算，默认 50 */
+    /** 油箱容量（L）：云端不下发时才用这个手填值，未填为 0 */
     fun tank(ctx: Context): Float =
-        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).getFloat("tank", 50f)
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).getFloat("tank", 0f)
 
     fun setTank(ctx: Context, v: Float) {
         ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit().putFloat("tank", v).apply()
+    }
+
+    /** 云端下发的油箱容量（L）：拿到就存下来，0 表示云端没给 */
+    fun cloudTank(ctx: Context): Float =
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).getFloat("tank_cloud", 0f)
+
+    fun setCloudTank(ctx: Context, v: Float) {
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit().putFloat("tank_cloud", v).apply()
+    }
+
+    /** 车型内置的油箱容量（L）：云端没给、用户也没填时的兜底值，0 表示该车型未知 */
+    fun builtinTank(ctx: Context): Float =
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).getFloat("tank_builtin", 0f)
+
+    fun setBuiltinTank(ctx: Context, v: Float) {
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit().putFloat("tank_builtin", v).apply()
     }
 
     /** 空调偏好：温度 18~32、模式 0自动/1制冷/2制热/3通风、风量 1~8 档 */

@@ -47,8 +47,8 @@ android {
         applicationId = "com.changan.carctrl"
         minSdk = 26
         targetSdk = 37
-        versionCode = 184
-        versionName = "5.3.1"
+        versionCode = 314
+        versionName = "5.3.0"
 
         // 调试期可注入的设备标识（32 位十六进制），用于与车厂 App 的标识做同源对照。
         // 留空则一律按本机 ANDROID_ID 现算。值放 local/signing/keystore.properties（不入库）
@@ -57,6 +57,14 @@ android {
             "String",
             "DEVICE_ID_OVERRIDE",
             "\"${signingValue("deviceId.override", "SX_DEVICE_ID")}\""
+        )
+
+        // 意见反馈的匿名中转地址（为空则走浏览器预填提交）。值放
+        // local/signing/keystore.properties 的 feedback.endpoint 键，或环境变量 SX_FEEDBACK_ENDPOINT
+        buildConfigField(
+            "String",
+            "FEEDBACK_ENDPOINT",
+            "\"${signingValue("feedback.endpoint", "SX_FEEDBACK_ENDPOINT")}\""
         )
 
         // 只发 arm64：钥匙原生库仅有 arm64 版本，混入其它 ABI 会装不上

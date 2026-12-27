@@ -51,7 +51,7 @@ object CarData {
         val root = CarApi.status(ctx)
         if (!root.optBoolean("ok", false)) {
             val msg = root.optString("error", "").ifEmpty {
-                if (root.optBoolean("authExpired", false)) "登录已过期，请先在「我的」重新登录" else "车况获取失败"
+                if (root.optBoolean("authExpired", false)) "登录已过期，点下方「登录」继续" else "车况获取失败"
             }
             return CarSnapshot(error = msg)
         }
@@ -89,10 +89,39 @@ object CarData {
         val acRaw = num(car, "airStatus")
         val fuel = numFirst(car, "fuelLeftover", "fuelLiter")
         val range = numFirst(car, "remainedOilMile", "range", "remainingRange", "driveRange")
-        // 满油续航 = 当前续航 ÷ 油量百分比；油量百分比 = 剩余升数 ÷ 油箱容量
-        val tank = SxPrefs.tank(ctx).toDouble().takeIf { it in 20.0..150.0 } ?: 50.0
-        val pct = fuel?.let { (it / tank * 100).coerceIn(0.0, 100.0) }
-        val full = if (pct != null && pct > 3 && range != null) range / (pct / 100) else null
+        // 油量百分比：云端给了就直接用，没给才按剩余升数 ÷ 容量折算
+        val cloudPct = numFirst(
+            car, "remainingFuel", "oilPercent", "fuelPercent", "fuelLeftoverPercent",
+            "oilLeftPercent", "fuelRatio", "oilMassPercent"
+        )
+        // 油箱容量：云端给了就用云端，取不到才用内置兜底值，不需要用户手填
+        val tankCap = numFirst(
+            car, "tankCapacity", "fuelTankCapacity", "oilBoxCapacity", "fuelTankVolume",
+            "tankVolume", "fuelCapacity", "oilTankCapacity"
+        )?.takeIf { it in 20.0..150.0 }
+        if (tankCap != null) SxPrefs.setCloudTank(ctx, tankCap.toFloat())
+        // 车型内置容量：云端既不下发容量、用户也没填过时用它兜底，
+        // 否则会退回云端那个粗粒度百分比（10L÷50L=20%，云端却给 25），显示与实际升数对不上
+        val builtinTank = builtinTank(car)
+        if (builtinTank != null) SxPrefs.setBuiltinTank(ctx, builtinTank.toFloat())
+        // 优先级：云端容量 → 用户手填容量 → 车型内置容量；三者都没有就不猜，百分比留空
+        val tank = tankCap
+            ?: SxPrefs.tank(ctx).toDouble().takeIf { it in 20.0..150.0 }
+            ?: builtinTank
+        // 百分比：有容量又有升数就按容量折算（容量比云端的粗粒度百分比可信），
+        // 只有这两者缺一个时才退回云端下发的百分比
+        val pct = if (tank != null && fuel != null) {
+            (fuel / tank * 100).coerceIn(0.0, 100.0)
+        } else {
+            cloudPct?.takeIf { it in 0.0..100.0 }
+        }
+        val avgFuelVal = numFirst(car, "fuelConsumption100km")
+        // 满油续航：有容量和百公里油耗就按 容量÷油耗×100 算，否则用 续航÷百分比 反推
+        val full = when {
+            tank != null && avgFuelVal != null && avgFuelVal > 0 -> tank / avgFuelVal * 100
+            pct != null && pct > 3 && range != null -> range / (pct / 100)
+            else -> null
+        }
 
         // 充电状态：字段存在才认，燃油车没有这些键就不显示
         val chgRaw = numFirst(
@@ -179,5 +208,19 @@ object CarData {
             if (s.isNotEmpty() && s != "null") return s
         }
         return ""
+    }
+
+    /**
+     * 车型油箱容量（升）。云端 carStatus 的 tankCapacity 系列常年为空，
+     * 用户手填值又可能因为重装/清数据丢失，这里按车型代码兜底，
+     * 避免只剩云端那个粗粒度百分比、和实际剩余升数算出来对不上。
+     */
+    private fun builtinTank(car: JSONObject): Double? {
+        val code = (str(car, "carConfCode", "seriesCode", "carUniqueCode", "seriesName", "carName")).uppercase()
+        return when {
+            // UNI-V 1.5T/2.0T（SC7154 系列）
+            code.contains("C281") || code.contains("SC7154") || code.contains("UNI-V") -> 50.0
+            else -> null
+        }
     }
 }

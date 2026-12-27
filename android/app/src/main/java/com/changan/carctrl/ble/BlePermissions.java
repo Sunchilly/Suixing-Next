@@ -14,7 +14,10 @@ public final class BlePermissions {
 
     public static String[] required() {
         if (Build.VERSION.SDK_INT >= 31) {
-            return new String[]{"android.permission.BLUETOOTH_SCAN", "android.permission.BLUETOOTH_CONNECT"};
+            // 车机广播含 iBeacon 段，属于系统可能归为位置用途的广播；
+            // 不声明 neverForLocation 时，Android 12+ 要求定位权限已授予才会把这些结果交出来。
+            return new String[]{"android.permission.BLUETOOTH_SCAN", "android.permission.BLUETOOTH_CONNECT",
+                    "android.permission.ACCESS_FINE_LOCATION"};
         }
         return new String[]{"android.permission.BLUETOOTH", "android.permission.BLUETOOTH_ADMIN", "android.permission.ACCESS_FINE_LOCATION"};
     }

@@ -61,7 +61,6 @@ fun MinePage(onOpenLogin: () -> Unit) {
     val ui by vm.state.collectAsState()
     val info = ui.info
     val app = ui.app
-    var model by remember { mutableStateOf(CarModels.selected(ctx)) }
     var paint by remember { mutableStateOf(SxPrefs.paint(ctx)) }
     var pickingPaint by remember { mutableStateOf(false) }
 
@@ -90,38 +89,40 @@ fun MinePage(onOpenLogin: () -> Unit) {
             }
         }
 
-        SxCard {
-            SxSectionTitle("车型映射", "云端自动")
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(model.name, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
-                Text("${model.code} · ${model.powerLabel}", fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.height(6.dp))
-            Text("车型由云端 VIN / 车型码自动识别，不需要手选", fontSize = 10.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
 
         SxCard {
-            SxSectionTitle("能量参数")
+            val cloudTank = SxPrefs.cloudTank(ctx)
+            val manualTank = SxPrefs.tank(ctx)
+            val builtinTank = SxPrefs.builtinTank(ctx)
+            val fromCloud = cloudTank in 20f..150f
+            SxSectionTitle("能量参数", if (fromCloud) "云端下发" else "手动填写")
             Spacer(Modifier.height(10.dp))
             var tankDlg by remember { mutableStateOf(false) }
             Row(
-                Modifier.fillMaxWidth().clickable { tankDlg = true }.padding(vertical = 6.dp),
+                Modifier.fillMaxWidth().clickable(enabled = !fromCloud) { tankDlg = true }
+                    .padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("油箱容量", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
                 Text(
-                    String.format(java.util.Locale.CHINA, "%.0f L  ›", SxPrefs.tank(ctx)),
+                    if (fromCloud) String.format(java.util.Locale.CHINA, "%.0f L", cloudTank)
+                    else if (manualTank > 0f) String.format(java.util.Locale.CHINA, "%.0f L  ›", manualTank)
+                    else if (builtinTank > 0f) String.format(java.util.Locale.CHINA, "%.0f L  ›", builtinTank)
+                    else "未填写  ›",
                     fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Spacer(Modifier.height(4.dp))
-            Text("满油续航 = 当前续航 ÷ 油量百分比，油量百分比按这个容量换算", fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (fromCloud) "容量由云端按车型下发，油量百分比与满油续航都按它折算"
+                else if (builtinTank > 0f) "云端没有下发容量，当前按车型内置值折算；点上方可改成实际升数"
+                else "云端没有下发容量，填入本车油箱升数后按它折算百分比",
+                fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             if (tankDlg) {
-                var txt by remember { mutableStateOf(String.format(java.util.Locale.CHINA, "%.0f", SxPrefs.tank(ctx))) }
+                var txt by remember {
+                    mutableStateOf(if (manualTank > 0f) String.format(java.util.Locale.CHINA, "%.0f", manualTank) else "")
+                }
                 AlertDialog(
                     onDismissRequest = { tankDlg = false },
                     title = { Text("油箱容量") },
@@ -225,6 +226,16 @@ fun MinePage(onOpenLogin: () -> Unit) {
                 )
             }
             Spacer(Modifier.height(10.dp))
+            var feedbackOpen by remember { mutableStateOf(false) }
+            Row(
+                Modifier.fillMaxWidth().clickable { feedbackOpen = true },
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("意见反馈", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                Text("›", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (feedbackOpen) FeedbackDialog(ctx, onClose = { feedbackOpen = false })
+            Spacer(Modifier.height(10.dp))
             Row(
                 Modifier.fillMaxWidth().clickable {
                     scope.launch {
@@ -277,10 +288,12 @@ fun MinePage(onOpenLogin: () -> Unit) {
         )
     }
 }
-/** 车机蓝牙地址：只支持手填真实地址（本应用不做扫描发现）。 */
+/** 车机蓝牙地址：支持自动找车（扫描 + 逐个地址确认），也可手填真实地址。 */
 @Composable
 internal fun MacPicker(ctx: Context, bound: String, onPick: (String?) -> Unit) {
     var manual by remember { mutableStateOf(bound) }
+    var finding by remember { mutableStateOf(false) }
+    var findNote by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val ok = isValidMac(manual.trim())
 
@@ -290,9 +303,45 @@ internal fun MacPicker(ctx: Context, bound: String, onPick: (String?) -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "填写车机的真实蓝牙地址（形如 XX:XX:XX:XX:XX:XX）。车机待机时对外广播的是随机地址，扫到也连不上，所以本应用不做扫描，只用你填的这条地址直连。",
+                    "车在附近时点「自动找车」：应用会扫一遍周边广播，并逐个地址下发一次车机识别请求，有应答的直接绑定。也可以手填车机「蓝牙设置」里显示的地址。",
                     fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        when {
+                            finding -> "正在找车…"
+                            findNote.isNotEmpty() -> findNote
+                            else -> "自动找车"
+                        },
+                        fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                        color = if (finding) MaterialTheme.colorScheme.onSurfaceVariant else SxTokens.bleAccent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(SxTokens.radiusSmall))
+                            .background(SxTokens.bleAccent.copy(alpha = 0.12f))
+                            .clickable(enabled = !finding) {
+                                finding = true
+                                findNote = ""
+                                scope.launch {
+                                    CarApi.bleAutoFind(ctx)
+                                    var n = 0
+                                    while (n++ < 80) {
+                                        kotlinx.coroutines.delay(1500)
+                                        val s = CarApi.bleStatus(ctx)
+                                        if (!s.optBoolean("autoFindRunning", false)) {
+                                            findNote = jstr(s, "autoFindNote")
+                                            val mac = jstr(s, "vehicleMac")
+                                            if (mac.isNotEmpty()) onPick(null)
+                                            break
+                                        }
+                                        findNote = jstr(s, "autoFindNote")
+                                    }
+                                    finding = false
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 if (bound.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -344,4 +393,83 @@ internal fun MacPicker(ctx: Context, bound: String, onPick: (String?) -> Unit) {
 private fun isValidMac(s: String): Boolean {
     if (!s.matches(Regex("^[0-9A-F]{2}(:[0-9A-F]{2}){5}$"))) return false
     return s != "00:00:00:00:00:00" && s != "FF:FF:FF:FF:FF:FF"
+}
+
+/** 意见反馈：已配置匿名通道时直接提交，否则给浏览器预填链接。 */
+@Composable
+internal fun FeedbackDialog(ctx: Context, onClose: () -> Unit) {
+    var title by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    var webUrl by remember { mutableStateOf<String?>(null) }
+    var anonymous by remember { mutableStateOf(true) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        runCatching { CarApi.feedbackEnv(ctx) }.onSuccess { anonymous = it.optBoolean("anonymous", false) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("意见反馈", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "写下遇到的问题或想要的功能。提交只带机型、系统版本和应用版本，不含账号、车牌与位置。",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { if (it.length <= 80) title = it },
+                    label = { Text("标题", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { if (it.length <= 4000) text = it },
+                    label = { Text("详细描述", fontSize = 12.sp) },
+                    modifier = Modifier.fillMaxWidth().height(160.dp)
+                )
+                if (note.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(note, fontSize = 12.sp, color = SxTokens.statusAccent)
+                }
+                webUrl?.let { u ->
+                    TextButton(onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u))
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }.onFailure { toast(ctx, "没有可用的浏览器") }
+                    }) { Text("改用浏览器提交", fontSize = 12.sp) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (sending) return@TextButton
+                if (text.isBlank()) { toast(ctx, "请先填写描述"); return@TextButton }
+                sending = true
+                note = "提交中…"
+                scope.launch {
+                    val r = CarApi.feedback(ctx, title, text)
+                    sending = false
+                    if (r.optBoolean("ok", false)) {
+                        note = jstr(r, "msg").ifEmpty { "反馈已提交" }
+                        webUrl = null
+                        toast(ctx, "反馈已提交，感谢")
+                    } else {
+                        note = jstr(r, "msg").ifEmpty { "提交失败" }
+                        webUrl = jstr(r, "webUrl").ifEmpty { null }
+                    }
+                }
+            }) { Text(if (sending) "提交中…" else if (anonymous) "匿名提交" else "提交", fontSize = 13.sp) }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("关闭") } }
+    )
 }

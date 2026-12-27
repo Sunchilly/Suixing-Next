@@ -201,7 +201,7 @@ fun SxApp() {
             Box(Modifier.fillMaxSize()) {
                 androidx.compose.runtime.key(epoch) {
                     when (current) {
-                        "status" -> StatusPage(onCredit = { current = "me" })
+                        "status" -> StatusPage(onOpenLogin = { showLogin = true })
                         "control" -> ControlPage(ctrlMode,
                             onSwitchMode = { switchMode(if (ctrlMode == "ble") "cloud" else "ble") },
                             onOpenLogin = { showLogin = true })
@@ -260,6 +260,8 @@ private fun sxMissingPerms(ctx: android.content.Context): Array<String> {
     if (android.os.Build.VERSION.SDK_INT >= 31) {
         if (deny(android.Manifest.permission.BLUETOOTH_SCAN)) out += android.Manifest.permission.BLUETOOTH_SCAN
         if (deny(android.Manifest.permission.BLUETOOTH_CONNECT)) out += android.Manifest.permission.BLUETOOTH_CONNECT
+        // 车机广播带 iBeacon 段，没有定位权限时系统不把这些扫描结果交出来
+        if (deny(android.Manifest.permission.ACCESS_FINE_LOCATION)) out += android.Manifest.permission.ACCESS_FINE_LOCATION
     } else if (deny(android.Manifest.permission.ACCESS_FINE_LOCATION)) {
         out += android.Manifest.permission.ACCESS_FINE_LOCATION
     }

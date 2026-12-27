@@ -24,6 +24,8 @@ android/app/src/main/assets/3D/
 android/app/src/main/libs/
 android/app/src/main/assets/appkeys.json
 android/app/src/main/assets/appkeys.json.bak*
+# 打包目录里的钥匙许可材料由 tools\prepare-assets.ps1 从 local/native/assets 按库内置名生成
+android/app/src/main/assets/*.cywall
 web/index.html.bak*
 web/session.json
 

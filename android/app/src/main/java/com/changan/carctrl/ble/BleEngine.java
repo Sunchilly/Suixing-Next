@@ -253,7 +253,8 @@ public final class BleEngine {
      * 建链 + 双向认证。优先级（不写死任何地址）：
      *  1) 调用方指定地址（近车服务扫描命中 / 已绑定地址）→ 直接连该地址；
      *  2) 已绑定/已记住的车辆地址 → 直接连，不等扫描，干脆利落；
-     * 不做任何自动发现：车机待机时广播的是随机地址、扫到也连不上，地址只能由用户填写绑定。
+     * 自动发现不在这里做：由 VehicleAutoFinder 先扫一遍并按候选逐个下探确认，命中的地址写进地址池后，
+     * 这里只按地址直连。这样控车路径始终是「已知地址 → 建链」，不会在控车过程中反复试错。
      * 只有 SELECT AID 拿到 SGA（车机协议应答）才把地址写入地址池，认证偶发失败不会抹掉可用地址。
      */
     public synchronized boolean connect(DigitalKeyMaterial m, long deadline) {
@@ -1051,7 +1052,7 @@ public final class BleEngine {
                 return null;
             }
             byte[] mac16 = Arrays.copyOfRange(mac, mac.length - 16, mac.length);
-            // 注意参数顺序（对照原始 qi.b）：frameAuth(krIndex, sn, disc, eTk, random8, mac16)
+            // 参数顺序：frameAuth(krIndex, sn, disc, eTk, random8, mac16)
             // 第 5 段（tag 0x85）是 8 字节 random8，第 6 段（tag 0x5F37）才是 16 字节 mac。
             log("AUTH random8=" + SxLog.hex(random8) + " mac=" + SxLog.hex(mac16));
             lastAuthValues = new byte[][]{random8, sga, eTk, mac16};
@@ -1246,7 +1247,7 @@ public final class BleEngine {
         StringBuilder sb = new StringBuilder();
         SxKey cy = SxKey.get(ctx);
         sb.append("backend=").append(cy.backend())
-                .append(" nativeLoaded=").append(com.changan.carctrl.keynative.SXCARKController.isLoaded())
+                .append(" nativeLoaded=").append(com.com.forpro.guard.handlers.CYWALLController.isLoaded())
                 .append(" ready=").append(m != null)
                 .append(" connected=").append(isGattConnected())
                 .append(" session=").append(isSessionValid());

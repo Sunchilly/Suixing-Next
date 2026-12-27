@@ -7,6 +7,7 @@ import com.changan.carctrl.ui.feature.trace.*
 import com.changan.carctrl.ui.feature.maint.*
 import com.changan.carctrl.ui.feature.mine.*
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +41,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -48,7 +51,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
 @Composable
-fun StatusPage(onCredit: () -> Unit = {}) {
+fun StatusPage(onOpenLogin: () -> Unit = {}) {
     val ctx = LocalContext.current
     // 数据与轮询都在 ViewModel 里，界面只订阅状态
     val vm = remember {
@@ -57,6 +60,18 @@ fun StatusPage(onCredit: () -> Unit = {}) {
     }
     val ui by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.start(ctx) }
+
+    // 云端下发的可控指令集：舒适功能按钮只按它摆，车端不支持就不出现
+    var cmds by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        val r = runCatching { CarApi.capabilities(ctx) }.getOrNull()
+        val arr = r?.optJSONArray("cmds")
+        val l = ArrayList<String>()
+        if (arr != null) for (i in 0 until arr.length()) arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { l.add(it) }
+        cmds = l
+    }
+    var comfortState by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var comfortBusy by remember { mutableStateOf("") }
 
     val snap = ui.snap
     val loading = ui.loading
@@ -214,83 +229,54 @@ fun StatusPage(onCredit: () -> Unit = {}) {
             if (s?.error != null) {
                 Text(s.error, fontSize = 13.sp, color = SxTokens.statusAccent)
                 Spacer(Modifier.height(8.dp))
-                TextButton(onClick = onCredit) { Text("去「我的」登录") }
+                TextButton(onClick = onOpenLogin) { Text("登录") }
             } else {
                 val fuel = s?.fuelLiters?.let { String.format(java.util.Locale.CHINA, "%.1f", it) } ?: "--"
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(fuel, fontSize = 44.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                    Text(" L", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.weight(1f))
-                    s?.fuelPct?.let {
-                        Text("${Math.round(it)}%", fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                Text("剩余油量", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    SxMetric("可续航", s?.rangeKm?.let { "${Math.round(it)} km" } ?: "-- km", Modifier.weight(1f))
-                    SxMetric("预计满油续航", s?.fuelFullKm?.let { "${Math.round(it)} km" } ?: "-- km", Modifier.weight(1f))
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    SxMetric("总里程", s?.mileageKm?.let { "${Math.round(it)} km" } ?: "-- km", Modifier.weight(1f))
-                    SxMetric("平均油耗",
-                        s?.avgFuel?.let { String.format(java.util.Locale.CHINA, "%.1f", it) + " L/100" } ?: "--",
-                        Modifier.weight(1f))
-                }
+                val hybridNow = model.power != "fuel"
                 val soc = s?.soc
-                // 只有混动/纯电车型才出电耗区；调试预览开关已按需求下线
-                val hybrid = model.power != "fuel"
-                if (hybrid) {
-                    Spacer(Modifier.height(10.dp))
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(SxTokens.radiusSmall))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-                            .padding(12.dp)
-                    ) {
-                        Row(Modifier.fillMaxWidth()) {
-                            SxMetric("电量", soc?.let { "${Math.round(it)}%" } ?: "--", Modifier.weight(1f))
-                            SxMetric("纯电续航", s?.evRangeKm?.let { "${Math.round(it)} km" } ?: "--", Modifier.weight(1f))
+                val chgLine = when {
+                    s?.chargeOn == true -> buildString {
+                        append("充电中")
+                        soc?.let { append(" · ${Math.round(it)}%") }
+                        s?.chargeLeftMin?.takeIf { it > 0 }?.let { append(" · 约 ${Math.round(it)} 分钟充满") }
+                    }
+                    s?.chargeGunIn == true -> "已插枪 · 未充电"
+                    s?.chargeOn == false -> "未在充电"
+                    else -> ""
+                }
+                // 两列：左列油量与里程，右列圆环与续航
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(Modifier.height(88.dp), contentAlignment = Alignment.CenterStart) {
+                            EnergyHero("可续航", s?.rangeKm?.let { "${Math.round(it)}" } ?: "--", "km")
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Row(Modifier.fillMaxWidth()) {
-                            SxMetric("综合续航", s?.totalRangeKm?.let { "${Math.round(it)} km" } ?: "--", Modifier.weight(1f))
-                            SxMetric("平均电耗",
+                        EnergyItem("剩余油量（L）", fuel)
+                        if (hybridNow) {
+                            EnergyItem("剩余电量", soc?.let { "${Math.round(it)}%" } ?: "--")
+                            EnergyItem("平均电耗（kWh/100km）",
                                 s?.avgElec?.takeIf { it > 0 }?.let {
-                                    String.format(java.util.Locale.CHINA, "%.1f kWh/100", it)
-                                } ?: "--",
-                                Modifier.weight(1f))
+                                    String.format(java.util.Locale.CHINA, "%.1f", it)
+                                } ?: "--")
                         }
-                        // 充电状态：车端有字段才出（燃油车没这些键就不占位）
-                        val chgLine = when {
-                            s?.chargeOn == true -> buildString {
-                                append("充电中")
-                                s?.soc?.let { append(" · ${Math.round(it)}%") }
-                                s?.chargeLeftMin?.takeIf { it > 0 }?.let { append(" · 约 ${Math.round(it)} 分钟充满") }
-                            }
-                            s?.chargeGunIn == true -> "已插枪 · 未充电"
-                            s?.chargeOn == false -> "未在充电"
-                            else -> ""
+                        EnergyItem("总里程（km）", s?.mileageKm?.let { "${Math.round(it)}" } ?: "--", valueSize = 18)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            EnergyRing(
+                                fuelPct = s?.fuelPct,
+                                socPct = soc,
+                                hybrid = hybridNow,
+                                modifier = Modifier.size(88.dp)
+                            )
                         }
-                        if (chgLine.isNotEmpty()) {
-                            Spacer(Modifier.height(10.dp))
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    Modifier.size(6.dp)
-                                        .clip(androidx.compose.foundation.shape.CircleShape)
-                                        .background(
-                                            if (s?.chargeOn == true) SxTokens.charge
-                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                        )
-                                )
-                                Spacer(Modifier.size(7.dp))
-                                Text(
-                                    chgLine, fontSize = 11.sp,
-                                    color = if (s?.chargeOn == true) SxTokens.charge
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        EnergyItem("预计满油续航（km）", s?.fuelFullKm?.let { "${Math.round(it)}" } ?: "--")
+                        if (hybridNow) EnergyItem("纯电续航（km）", s?.evRangeKm?.let { "${Math.round(it)}" } ?: "--")
+                        EnergyItem("平均油耗（L/100km）",
+                            s?.avgFuel?.let { String.format(java.util.Locale.CHINA, "%.1f", it) } ?: "--")
+                        if (chgLine.isNotEmpty() && (hybridNow || s?.chargeOn == true || s?.chargeGunIn == true)) {
+                            // 与左列「总里程」块（标签+数值）垂直居中对齐
+                            Box(Modifier.fillMaxWidth().height(42.dp), contentAlignment = Alignment.CenterStart) {
+                                ChargeLine(chgLine, s?.chargeOn == true)
                             }
                         }
                     }
@@ -388,6 +374,43 @@ fun StatusPage(onCredit: () -> Unit = {}) {
                     if (acOn) "改动会立即下发到车端" else "关着的时候改参数只存本机，下次开启会带上",
                     fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                // 舒适功能：座椅加热 / 通风 / 方向盘加热 / 按摩，云端指令集里有才摆
+                val fns = comfortFns(cmds)
+                if (fns.isNotEmpty()) {
+                    Spacer(Modifier.height(14.dp))
+                    Text("舒适功能", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    fns.chunked(2).forEach { rowFns ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowFns.forEach { fn ->
+                                ComfortChip(
+                                    label = fn.label,
+                                    on = comfortState[fn.label],
+                                    busy = comfortBusy == fn.label,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    if (comfortBusy.isNotEmpty()) return@ComfortChip
+                                    val turningOff = comfortState[fn.label] == true && fn.offCmd != null
+                                    val target = if (turningOff) fn.offCmd!! else fn.onCmd
+                                    comfortBusy = fn.label
+                                    scope.launch {
+                                        val r = CarApi.control(ctx, target)
+                                        comfortBusy = ""
+                                        if (r.optBoolean("ok", false)) {
+                                            comfortState = comfortState + (fn.label to !turningOff)
+                                            toast(ctx, "${fn.label}已下发")
+                                        } else {
+                                            toast(ctx, "${fn.label}失败：" + jstr(r, "msg", "error").ifEmpty { "车辆未响应" })
+                                        }
+                                    }
+                                }
+                            }
+                            if (rowFns.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
             }
         }
         SxCard {
@@ -450,4 +473,175 @@ fun StatusPage(onCredit: () -> Unit = {}) {
     }
 }
 
+/**
+ * 能量圆环：左半圈按油量百分比、右半圈按电量百分比，两半都从底部起往上填，
+ * 一半最多占到 50%，也就是油满 + 电满时才刚好把整圈填满。
+ * 中心显示油量百分比（混动时下面再叠一行电量百分比）。
+ */
+@Composable
+private fun EnergyRing(
+    fuelPct: Double?,
+    socPct: Double?,
+    hybrid: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val fuelFrac = ((fuelPct ?: 0.0) / 100.0).coerceIn(0.0, 1.0).toFloat()
+    val socFrac = if (hybrid) ((socPct ?: 0.0) / 100.0).coerceIn(0.0, 1.0).toFloat() else 0f
+    val track = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val sw = 9.dp.toPx()
+            val inset = sw / 2f
+            val arcSize = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw)
+            drawArc(
+                color = track, startAngle = 0f, sweepAngle = 360f, useCenter = false,
+                topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
+                style = Stroke(width = sw, cap = StrokeCap.Round)
+            )
+            if (fuelFrac > 0.004f) {
+                drawArc(
+                    // 纯燃油车：整圈按油量百分比；混动：左半圈最多 50%
+                    color = SxTokens.ok,
+                    startAngle = if (hybrid) 180f else -90f,
+                    sweepAngle = (if (hybrid) 180f else 360f) * fuelFrac,
+                    useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
+                    style = Stroke(width = sw, cap = StrokeCap.Round)
+                )
+            }
+            if (socFrac > 0.004f) {
+                drawArc(
+                    color = androidx.compose.ui.graphics.Color(0xFF12B5A6), startAngle = 0f, sweepAngle = 180f * socFrac, useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
+                    style = Stroke(width = sw, cap = StrokeCap.Round)
+                )
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                fuelPct?.let { "油 ${Math.round(it)}%" } ?: "油 --",
+                fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                color = if (fuelPct == null) MaterialTheme.colorScheme.onSurfaceVariant else SxTokens.ok
+            )
+            if (hybrid) {
+                Text(
+                    socPct?.let { "电 ${Math.round(it)}%" } ?: "电 --",
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                    color = androidx.compose.ui.graphics.Color(0xFF12B5A6)
+                )
+            }
+        }
+    }
+}
 
+/** 舒适功能：一条能力对应一对“开/关”指令，云端没下发就整条不出现 */
+internal data class ComfortFn(val label: String, val onCmd: String, val offCmd: String?)
+
+internal fun comfortFns(cmds: List<String>): List<ComfortFn> {
+    fun isOff(c: String): Boolean {
+        val l = c.lowercase()
+        return l.startsWith("close") || l.startsWith("off") || l.startsWith("stop") ||
+            l.startsWith("end") || l.startsWith("cancel")
+    }
+    fun hit(c: String, tokens: List<String>): Boolean {
+        val l = c.lowercase()
+        return tokens.all { l.contains(it) }
+    }
+    val defs = listOf(
+        "座椅加热" to listOf(listOf("seat", "heat"), listOf("seat", "warm")),
+        "座椅通风" to listOf(listOf("seat", "vent"), listOf("seat", "blow"), listOf("seat", "fan")),
+        "方向盘加热" to listOf(listOf("steer", "heat"), listOf("wheel", "heat")),
+        "座椅按摩" to listOf(listOf("massage"))
+    )
+    val out = ArrayList<ComfortFn>()
+    for ((label, groups) in defs) {
+        val hits = cmds.filter { c -> groups.any { g -> hit(c, g) } }
+        if (hits.isEmpty()) continue
+        val onCmd = hits.firstOrNull { !isOff(it) } ?: hits.first()
+        val offCmd = hits.firstOrNull { isOff(it) }
+        if (isOff(onCmd) && offCmd == null) continue
+        out.add(ComfortFn(label, onCmd, offCmd))
+    }
+    return out
+}
+
+@Composable
+private fun ComfortChip(
+    label: String,
+    on: Boolean?,
+    busy: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val bg = when {
+        busy -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+        on == true -> SxTokens.ok.copy(alpha = 0.14f)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+    }
+    val fg = when {
+        on == true -> SxTokens.ok
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Box(
+        modifier
+            .clip(RoundedCornerShape(SxTokens.radiusSmall))
+            .background(bg)
+            .then(if (busy) Modifier else Modifier.clickable { onClick() })
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            if (busy) "$label…" else label,
+            fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = fg
+        )
+    }
+}
+
+/** 能量卡里的单个指标：标签在上、数值在下 */
+@Composable
+private fun EnergyItem(label: String, value: String, valueSize: Int = 22) {
+    Column {
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(3.dp))
+        Text(
+            value, fontSize = valueSize.sp, fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+/** 充电状态行：小圆点 + 文字 */
+@Composable
+private fun ChargeLine(text: String, charging: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(7.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(if (charging) SxTokens.charge else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+        )
+        Spacer(Modifier.size(8.dp))
+        Text(text, fontSize = 16.sp, color = if (charging) SxTokens.charge else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** 主数值：大号数字 + 基线对齐的小单位，标签在下 */
+@Composable
+private fun EnergyHero(label: String, value: String, unit: String) {
+    Column {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                value, fontSize = 44.sp, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.alignByBaseline()
+            )
+            Spacer(Modifier.size(4.dp))
+            Text(
+                unit, fontSize = 15.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.alignByBaseline()
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}

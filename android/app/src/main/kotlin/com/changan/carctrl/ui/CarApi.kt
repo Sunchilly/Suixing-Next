@@ -21,6 +21,9 @@ object CarApi {
 
     suspend fun status(ctx: Context): JSONObject = call(ctx, "statusSmart")
 
+    /** 云端下发的可控指令集：只含这台车实际支持的能力，界面按它决定摆不摆按钮 */
+    suspend fun capabilities(ctx: Context): JSONObject = call(ctx, "capabilities")
+
     /** 控车指令：与 web 版一致，pin 随指令一起带上（没设过就传空串，由云端决定是否要求） */
     suspend fun control(ctx: Context, cmd: String, params: JSONObject? = null): JSONObject {
         val req = JSONObject().put("cmd", cmd).put("pin", SxPrefs.pin(ctx))
@@ -79,6 +82,18 @@ object CarApi {
 
     /** 按已绑定地址做一次建链验证（不发控车指令）。 */
     suspend fun bleAutoBind(ctx: Context): JSONObject = call(ctx, "bleAutoBind")
+
+    /** 自动找车：后台扫描 + 逐地址探测确认车机，命中即绑定。 */
+    suspend fun bleAutoFind(ctx: Context): JSONObject = call(ctx, "bleAutoFind")
+
+    suspend fun bleAutoFindStatus(ctx: Context): JSONObject = call(ctx, "bleAutoFindStatus")
+
+    /** 意见反馈：匿名通道可用时直接建单，否则返回 needWeb + 预填链接。 */
+    suspend fun feedback(ctx: Context, title: String, text: String): JSONObject =
+        call(ctx, "feedback", JSONObject().put("title", title).put("text", text))
+
+    /** 反馈入口的环境信息：anonymous 表示是否已配置匿名通道。 */
+    suspend fun feedbackEnv(ctx: Context): JSONObject = call(ctx, "feedbackEnv")
 
     /** 清除已绑定车机地址（绑错了用它恢复）。 */
     suspend fun bleClearMac(ctx: Context): JSONObject = call(ctx, "bleClearMac")

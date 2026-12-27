@@ -24,7 +24,7 @@ import java.util.TreeMap;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-import com.changan.carctrl.keys.core.SxCore;
+import io.github.aw1y2z.changan.data.DkCore;
 
 /**
  * 开放平台网关（openc-apigw）：扫码 OAuth 的 access_token + secret_key 即可读车况、下发控车。
@@ -59,7 +59,7 @@ public class OpenApi {
 
     private static String str(int i) {
         try {
-            String s = SxCore.INSTANCE.str(i);
+            String s = DkCore.INSTANCE.str(i);
             return s == null ? "" : s;
         } catch (Throwable e) {
             return "";

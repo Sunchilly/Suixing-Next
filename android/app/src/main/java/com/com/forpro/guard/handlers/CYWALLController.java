@@ -1,4 +1,4 @@
-package com.changan.carctrl.keynative;
+package com.com.forpro.guard.handlers;
 
 import android.content.ContextWrapper;
 
@@ -9,23 +9,23 @@ import android.content.ContextWrapper;
  * 所有应用侧调用统一经 com.changan.carctrl.engine.sxkey.SxKey 转发；
  * SxKey 会在 native 库不可用时自动切到纯 Java 实现。
  */
-public final class SXCARKController {
+public final class CYWALLController {
     private static boolean loaded;
     private static String loadError;
 
     static {
         try {
-            System.loadLibrary("sxcark_wrapper");
+            System.loadLibrary("cywall_wrapper");
             loaded = true;
-            android.util.Log.i("SXCARKController", "sxcark_wrapper loaded");
+            android.util.Log.i("CYWALLController", "cywall_wrapper loaded");
         } catch (Throwable t) {
             loadError = String.valueOf(t);
             loaded = false;
-            android.util.Log.e("SXCARKController", "load sxcark_wrapper failed: " + loadError);
+            android.util.Log.e("CYWALLController", "load cywall_wrapper failed: " + loadError);
         }
     }
 
-    public SXCARKController() {
+    public CYWALLController() {
     }
 
     public static boolean isLoaded() {
@@ -36,41 +36,41 @@ public final class SXCARKController {
         return loadError;
     }
 
-    public native int SXCARKWrapperInit(String str, ContextWrapper contextWrapper, String str2);
+    public native int CYWALLWrapperInit(String str, ContextWrapper contextWrapper, String str2);
 
-    public native String SXCARKWrapperGetVersion();
+    public native String CYWALLWrapperGetVersion();
 
-    public native String SXCARKWrapperGetBuildVersion();
+    public native String CYWALLWrapperGetBuildVersion();
 
-    public native String SXCARKWrapperGetSXCARKId();
+    public native String CYWALLWrapperGetCYWALLId();
 
-    public native boolean SXCARKWrapperIsRegistered();
+    public native boolean CYWALLWrapperIsRegistered();
 
-    public native boolean SXCARKWrapperGetRootStatus();
+    public native boolean CYWALLWrapperGetRootStatus();
 
-    public native int SXCARKWrapperCheckIntegrity(String str);
+    public native int CYWALLWrapperCheckIntegrity(String str);
 
-    public native int SXCARKWrapperRegister(String str);
+    public native int CYWALLWrapperRegister(String str);
 
-    public native int SXCARKWrapperReset();
+    public native int CYWALLWrapperReset();
 
-    public native int SXCARKWrapperDestroy();
+    public native int CYWALLWrapperDestroy();
 
-    public native byte[] SXCARKWrapperGetNonce();
+    public native byte[] CYWALLWrapperGetNonce();
 
-    public native byte[] SXCARKWrapperEncryptBuffer(byte[] bArr);
+    public native byte[] CYWALLWrapperEncryptBuffer(byte[] bArr);
 
-    public native byte[] SXCARKWrapperDecryptBuffer(byte[] bArr);
+    public native byte[] CYWALLWrapperDecryptBuffer(byte[] bArr);
 
-    public native int SXCARKWrapperStorageCreate(String str);
+    public native int CYWALLWrapperStorageCreate(String str);
 
-    public native int SXCARKWrapperStorageDelete(String str);
+    public native int CYWALLWrapperStorageDelete(String str);
 
-    public native int SXCARKWrapperStorageDeleteEntry(String str, String str2);
+    public native int CYWALLWrapperStorageDeleteEntry(String str, String str2);
 
-    public native byte[] SXCARKWrapperStorageRead(String str, String str2);
+    public native byte[] CYWALLWrapperStorageRead(String str, String str2);
 
-    public native int SXCARKWrapperStorageWrite(String str, String str2, byte[] bArr);
+    public native int CYWALLWrapperStorageWrite(String str, String str2, byte[] bArr);
 
     /**
      * 与原生签名一致：bArr=密钥材料，i=密钥长度，bArr2=明文，i2=明文长度，i3=krIndex。

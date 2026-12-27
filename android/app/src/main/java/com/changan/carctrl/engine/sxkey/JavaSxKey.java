@@ -17,7 +17,7 @@ import javax.crypto.spec.SecretKeySpec;
 /**
  * SxKey 安全引擎的纯 Java 等价实现（无 native so）。
  *
- * 原生 libsxcark_wrapper.so 的对外语义（按其 RegisterNatives 导出签名约定）：
+ * 原生 libcywall_wrapper.so 的对外语义（按其 RegisterNatives 导出签名约定）：
  *  - 工作目录内维护 store.db，表/键为 wrapkey / privkey / kcom-%d；
  *  - aesEncrypt 的 5 个参数依次是 (密钥材料, 密钥长度, 明文, 明文长度, krIndex)，
  *    底层通过 mbedTLS 3.45.1 的 AES 分组密码完成；
@@ -206,7 +206,7 @@ public final class JavaSxKey {
         }
     }
 
-    /** 原生 rsaSign 使用 SxKey 内的私钥容器；Java 降级路径无法还原该容器格式。 */
+    /** 签名使用引擎内的密钥容器；降级路径没有该容器，直接返回空。 */
     public byte[] rsaSign(byte[] data, int len) {
         lastError = "rsaSign 需要 SxKey 原生私钥容器（Java 降级路径不支持）";
         return null;

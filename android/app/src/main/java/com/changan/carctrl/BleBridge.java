@@ -5,6 +5,7 @@ import android.content.Context;
 import com.changan.carctrl.ble.BleEngine;
 import com.changan.carctrl.ble.BlePermissions;
 import com.changan.carctrl.ble.BleScanner;
+import com.changan.carctrl.ble.VehicleAutoFinder;
 import com.changan.carctrl.engine.sxkey.SxKey;
 import com.changan.carctrl.key.DigitalKeyMaterial;
 import com.changan.carctrl.key.DigitalKeyRepository;
@@ -19,6 +20,9 @@ public final class BleBridge {
     private static volatile BleEngine engine;
     private static volatile boolean autoBindRunning = false;
     private static volatile String autoBindNote = "";
+    /** 自动找车（扫描 + 逐地址探测确认）的后台任务状态。 */
+    private static volatile boolean autoFindRunning = false;
+    private static volatile String autoFindNote = "";
 
     private BleBridge() {
     }
@@ -125,7 +129,7 @@ public final class BleBridge {
                     .put("permissionMsg", BlePermissions.userMessage(context));
             o.put("backend", SxKey.get(context).backend());
             o.put("ctrlMode", ctrlMode(context));
-            o.put("nativeLoaded", com.changan.carctrl.keynative.SXCARKController.isLoaded());
+            o.put("nativeLoaded", com.com.forpro.guard.handlers.CYWALLController.isLoaded());
             BleEngine e = engine(context);
             int rssi = e.lastRssi();
             // connected=会话有效（可直接下发）；gattConnected=链路已连（可能待认证）；state 区分 connected / linked
@@ -169,6 +173,8 @@ public final class BleBridge {
             o.put("bgScan", false)
                     .put("autoBindRunning", autoBindRunning)
                     .put("autoBindNote", autoBindNote)
+                    .put("autoFindRunning", autoFindRunning)
+                    .put("autoFindNote", autoFindNote)
                     .put("batteryIgnored", com.changan.carctrl.PowerOpt.ignored(context));
         } catch (Throwable t) {
             o.put("ok", false).put("msg", String.valueOf(t));
@@ -211,7 +217,7 @@ public final class BleBridge {
             boolean enabled = BlePermissions.adapterEnabled(context);
             boolean keyReady = m != null;
             SxKey cy = SxKey.get(context);
-            boolean nativeLoaded = com.changan.carctrl.keynative.SXCARKController.isLoaded();
+            boolean nativeLoaded = com.com.forpro.guard.handlers.CYWALLController.isLoaded();
             boolean connected = engine(context).isSessionValid();
             boolean gattConnected = engine(context).isGattConnected();
             boolean ready = keyReady && perms && enabled;
@@ -490,14 +496,14 @@ public final class BleBridge {
             android.content.SharedPreferences sp = context.getSharedPreferences("carctrl", Context.MODE_PRIVATE);
             // 优先用钥匙通道 token；该通道登录不可用时回落到同一条短信落盘的账号态 token，
             // 做到「一次验证码登录，车况 / 控车 / 钥匙申请全都能跑」。
-            String token = sp.getString("wyl_token", "");
-            String src = "wyl";
+            String token = sp.getString("kc_token", "");
+            String src = "kc";
             if (token == null || token.isEmpty()) {
                 token = sp.getString("token", "");
                 src = "account";
             }
             if (token == null || token.isEmpty()) {
-                o.put("ok", false).put("needWylLogin", true)
+                o.put("ok", false).put("needKcLogin", true)
                         .put("msg", "登录已失效：请重新登录后再申请蓝牙钥匙")
                         .put("log", log.toString());
                 return o;
@@ -505,33 +511,7 @@ public final class BleBridge {
             log.append("token 通道: ").append(src).append('\n');
             o.put("tokenSrc", src);
             String vin = sp.getString("vin", "");
-            // ① 优先走车厂钥匙库链路：按设备指纹查钥匙记录 → 下载 → 解出钥匙材料与车辆蓝牙地址。
-            //    这条链路与云端签发链路一致，只有它下发的材料带车内启动授权。
-            try {
-                org.json.JSONObject v2 = com.changan.carctrl.V2Bridge.provision(context);
-                boolean v2ok = v2.optBoolean("ok", false);
-                log.append("钥匙库链路: ").append(v2ok ? "下载成功"
-                        : "失败 " + v2.optString("error", v2.optString("msg", "未知"))).append('\n');
-                if (v2ok) {
-                    org.json.JSONObject key = v2.optJSONObject("key");
-                    o.put("ok", true).put("msg", "蓝牙钥匙已下载（含车辆蓝牙地址）").put("key", key);
-                    String bleMac = key == null ? "" : key.optString("bleMac", "");
-                    if (!bleMac.isEmpty() && com.changan.carctrl.ble.BleScanner.isValidMac(bleMac)) {
-                        boolean bound = com.changan.carctrl.ble.BleScanner.bindMac(context, bleMac);
-                        o.put("bleMacBound", bound);
-                        log.append("车辆蓝牙地址: ").append(bleMac)
-                                .append(bound ? "（已绑定，下次连接直接定向直连）" : "（绑定失败）").append('\n');
-                    } else {
-                        o.put("bleMacBound", false);
-                        log.append("车辆蓝牙地址: 云端未随钥匙下发，沿用已记住的地址\n");
-                    }
-                    o.put("log", log.toString());
-                    return o;
-                }
-            } catch (Throwable t) {
-                log.append("钥匙库链路异常: ").append(t).append('\n');
-            }
-            // ② 钥匙库链路不通时，回落到旧的签发通道
+            // 直接走云端签发通道：车机蓝牙地址随签发/下载响应一起回来，不把它当下载前置条件。
             final com.changan.carctrl.cloud.CloudKeyProvisioner.Listener listener =
                     line -> log.append(line).append('\n');
             com.changan.carctrl.cloud.CloudKeyProvisioner prov =
@@ -698,19 +678,13 @@ public final class BleBridge {
         return o;
     }
 
+    /** 运行期状态自检：只回引擎加载情况与当前后端，不含协议向量与设备标识。 */
     public static JSONObject selfTest(Context context) throws Exception {
         JSONObject o = new JSONObject();
         try {
-            // 协议自检：跑内置的 139 组向量（CRC16 / opCode / 帧编解码 / CSR），
-            // 纯 Java 协议栈与本地原生库做逐字节回归校验，结果放进 vectors 子对象。
-            o.put("vectors", com.changan.carctrl.engine.protocol.EngineSelfTest.run());
             o.put("ok", true)
-                    .put("nativeLoaded", com.changan.carctrl.keynative.SXCARKController.isLoaded())
-                    .put("backend", SxKey.get(context).backend())
-                    .put("writeUuid", com.changan.carctrl.ble.BleGattClient.WRITE_UUID.toString())
-                    .put("notifyUuid", com.changan.carctrl.ble.BleGattClient.NOTIFY_UUID.toString())
-                    .put("vehicleMac", com.changan.carctrl.ble.BleScanner.knownMac(context))
-                    .put("protocolVectors", 139);
+                    .put("nativeLoaded", com.com.forpro.guard.handlers.CYWALLController.isLoaded())
+                    .put("backend", SxKey.get(context).backend());
         } catch (Throwable t) {
             o.put("ok", false).put("msg", String.valueOf(t));
         }
@@ -760,6 +734,67 @@ public final class BleBridge {
         }
         return o;
     }
+
+    /**
+     * 自动找车：扫一轮附近广播，按「已记指纹 → 广播里的本车 VIN → 车机广播特征 → 强度穷举」的顺序确认车机，
+     * 任一步命中即绑定该地址，随后立刻用本地钥匙做一次双向认证，成功即视为真连通。
+     * 全程在后台跑（扫描 + 逐条建链探测），界面每 2 秒读 status 里的 autoFind* 字段看进度。
+     */
+    public static JSONObject startAutoFind(Context context) {
+        JSONObject o = new JSONObject();
+        try {
+            if (autoFindRunning) {
+                return o.put("ok", true).put("running", true).put("msg", autoFindNote);
+            }
+            autoFindRunning = true;
+            autoFindNote = "正在扫描附近蓝牙广播…";
+            final Context app = context.getApplicationContext();
+            SxTask.run("carctrl-autofind", () -> {
+                try {
+                    VehicleAutoFinder.Found f = VehicleAutoFinder.find(app, 8000L,
+                            VehicleAutoFinder.DEFAULT_RSSI_FLOOR, VehicleAutoFinder.DEFAULT_MAX_PROBE,
+                            VehicleAutoFinder.DEFAULT_PER_PROBE_MS, line -> autoFindNote = line);
+                    if (!f.ok()) {
+                        autoFindNote = "没找到车机：" + f.error;
+                        return;
+                    }
+                    autoFindNote = "已绑定地址（" + f.how + "，" + f.rssi + "dBm），正在用它认证…";
+                    DigitalKeyMaterial m = new DigitalKeyRepository(app).get();
+                    if (m == null) {
+                        autoFindNote = "已自动绑定车机地址，但本地还没有数字钥匙，先下载钥匙";
+                        return;
+                    }
+                    BleEngine e = engine(app);
+                    e.setTargetMac(f.mac);
+                    boolean ok = e.connect(m, System.currentTimeMillis() + 45000L);
+                    autoFindNote = ok
+                            ? ("✅ 已自动找到车机并连上（" + f.how + "，" + f.rssi + "dBm）")
+                            : ("地址已绑定，但认证未通过：" + (e.lastError().isEmpty() ? "超时" : e.lastError()));
+                } catch (Throwable t) {
+                    autoFindNote = "自动找车异常：" + t;
+                } finally {
+                    autoFindRunning = false;
+                }
+            });
+            return o.put("ok", true).put("running", true).put("msg", "已开始扫描并逐个地址确认车机");
+        } catch (Throwable t) {
+            autoFindRunning = false;
+            try { o.put("ok", false).put("msg", "启动自动找车失败：" + t); } catch (Throwable ignored) { SxLog.quiet("BleBridge", ignored); }
+        }
+        return o;
+    }
+
+    /** 自动找车进度（界面轮询用）。 */
+    public static JSONObject autoFindStatus() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", true).put("running", autoFindRunning).put("note", autoFindNote);
+        } catch (Throwable t) {
+            SxLog.quiet("BleBridge", t);
+        }
+        return o;
+    }
+
     /** 手动绑定车机 BLE 地址（不写死默认值）：清空当前会话，下次控车直连该地址。 */
     public static JSONObject bindMac(Context context, String mac) {
         JSONObject o = new JSONObject();
