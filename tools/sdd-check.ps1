@@ -63,9 +63,9 @@ $topVer = $null
 if ($topLine -and $topLine -match $pat) {
     $topVer = $Matches[1]; $code = $Matches[2]
     Ok 'CHANGELOG 顶部格式' "v$topVer / vc$code"
-    $apk = Get-ChildItem $DIST -Filter "*v$topVer.apk" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $apk = Get-ChildItem $DIST -Filter "Suixing-UNI-V-$topVer.apk" -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($apk) { Ok 'APK 已归档' "$($apk.Name)  $($apk.Length) 字节" }
-    else { Bad 'APK 已归档' "dist 下没有 *v$topVer.apk" }
+    else { Bad 'APK 已归档' "dist 下没有 Suixing-UNI-V-$topVer.apk" }
 } else {
     Bad 'CHANGELOG 顶部格式' $(if ($topLine) { "实际: $topLine" } else { 'CHANGELOG 为空或无 ## 标题' })
 }

@@ -1,18 +1,19 @@
 {
-  "versionCode": 165,
-  "versionName": "5.2.12",
-  "apkUrl": "https://github.com/Sunchilly/Suixing-Key/releases/download/v5.2.12/Suixing-UNI-V-v5.2.12.apk",
-  "sizeBytes": 39280014,
-  "sha256": "89aadfa9f3193c0be13115d248ec23b6f27c8676c256b94b213398cf3dd2ce5a",
+  "versionCode": 315,
+  "versionName": "5.3.0",
+  "apkUrl": "https://github.com/Sunchilly/Suixing-Key/releases/download/v5.3.0/Suixing-UNI-V-5.3.0.apk",
+  "sizeBytes": 39293258,
+  "sha256": "18f37c5aeca5c522f2c84b0f477498eb24d19a677954a28875a9d76a9c68f65e",
   "pageUrl": "https://github.com/Sunchilly/Suixing-Key/releases",
-  "publishedAt": "2026-12-25",
+  "publishedAt": "2026-12-27",
   "notes": [
-    "座舱气候上移到车况速览之上，进页面即可调温度与风量",
-    "连家里 WiFi 时也照常在判定在场，坐在车里不会被误判离车",
-    "离车落锁改用多信号交叉判定，发动机运行期间不动作",
-    "服务被系统回收后可由闹钟自检、打开应用自愈、开机广播恢复",
-    "上锁失败 60 秒后可重试，不再沉默十分钟",
-    "后台保活改为应用内自助授权，不需要连电脑",
-    "这一版为功能收尾，之后无限期暂停更新"
+    "首页 3D 车模改为固定视角，车窗按升降状态分层透光，车牌按实车位置贴合",
+    "能量卡重做：可续航大字配环形进度，混动上油下电，燃油只画油环",
+    "油量百分比按实际容量折算，不再出现对不上的数字",
+    "车内一键点火修复：坐进车里按启动键即可着车",
+    "钥匙云端签发打通，登录一次即可申请与更新，界面显示「已开通」",
+    "未绑定车机地址时「连接」会自己找车，不用先填地址",
+    "一次验证码登录改为车况为主、钥匙跟随，不再两条通道抢码",
+    "桌面小组件可直接解锁 / 闭锁 / 控窗；反馈免登录直达 Issues"
   ]
 }

@@ -51,7 +51,7 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot'
 pwsh -File tools\publish.ps1 -VerName 5.3.0 -VerCode 315
 ```
 
-脚本按顺序做：校验 CHANGELOG 顶部有对应版本条目 → 构建 → 归档 `dist\随行-控车-UNI-V-5.3.0.apk` → `git add/commit` → 打 tag `v5.3.0` → 推送 `origin`。
+脚本按顺序做：校验 CHANGELOG 顶部有对应版本条目 → 构建 → 归档 `dist\Suixing-UNI-V-5.3.0.apk` → `git add/commit` → 打 tag `v5.3.0` → 推送 `origin`。
 
 发布前必须先在 `CHANGELOG.md` 顶部写好：
 
@@ -95,7 +95,7 @@ pwsh -File tools\sdd-check.ps1
 ## 6. 真机安装与日志
 
 ```powershell
-adb install -r dist\随行-控车-UNI-V-5.3.0.apk
+adb install -r dist\Suixing-UNI-V-5.3.0.apk
 adb shell am start -n com.changan.carctrl/.ui.NativeMainActivity
 adb logcat -c; adb logcat | Select-String 'sxgl|sxgltf|sxphoto|CarWidget|CarCtrl'
 ```
@@ -110,7 +110,7 @@ adb logcat -c; adb logcat | Select-String 'sxgl|sxgltf|sxphoto|CarWidget|CarCtrl
 ## 7. 验收清单
 
 - [ ] `pwsh -File tools\sdd-check.ps1` 全绿
-- [ ] `dist\随行-UNI-V-vX.Y.Z.apk` 已归档，体积与构建输出一致
+- [ ] `dist\Suixing-UNI-V-X.Y.Z.apk` 已归档，体积与构建输出一致
 - [ ] APK 内不含钥匙材料（`chan_key*`、`*.vk1`、`session_seed.json`）、`.sxkey` 许可、签名密钥、明文 token
 - [ ] 应用内「我的」页版本号与 `build.gradle.kts` 一致
 - [ ] 车况 / 控车 / 3D 联动 / 相册 / 小组件 五项在真机点过

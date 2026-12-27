@@ -42,7 +42,7 @@ release:
   build_cmd: gradle -p android :app:assembleRelease -x lint -x lintRelease -x lintVitalRelease   （版本号改 android/app/build.gradle.kts）
   publish_cmd: pwsh -File tools\publish.ps1 -VerName <x.y.z>
   checkpoint_cmd: pwsh -File tools\checkpoint.ps1 -Tag v<x.y.z>
-  apk_name: dist/随行_蓝牙数字钥匙_v<x.y.z>.apk
+  apk_name: dist/Suixing-UNI-V-<x.y.z>.apk
   changelog:
     file: CHANGELOG.md
     position: 文件顶部（最新在最上）

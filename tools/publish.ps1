@@ -29,10 +29,10 @@ if (-not $Title) {
 }
 $msg = if ($heading -like "v$VerName*") { $heading } else { "v${VerName}: $heading" }
 
-# 2. 交付包必须已归档（命名支持两种：随行_蓝牙数字钥匙_vX.Y.Z.apk / 随行-车型-vX.Y.Z.apk）
-$apk = Join-Path $repo "dist\随行_蓝牙数字钥匙_v$VerName.apk"
+# 2. 交付包必须已归档（命名 dist\Suixing-UNI-V-X.Y.Z.apk，旧的 随行-车型-vX.Y.Z.apk 作兼容回退）
+$apk = Join-Path $repo "dist\Suixing-UNI-V-$VerName.apk"
 if (-not (Test-Path $apk)) {
-    $alt = Get-ChildItem -Path (Join-Path $repo 'dist') -Filter "*v$VerName.apk" -ErrorAction SilentlyContinue |
+    $alt = Get-ChildItem -Path (Join-Path $repo 'dist') -Filter "Suixing-UNI-V-v$VerName.apk" -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($alt) { $apk = $alt.FullName }
 }
