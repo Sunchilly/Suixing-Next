@@ -121,7 +121,7 @@ internal fun isOutsidePhoto(o: JSONObject): Boolean =
     Regex("_([FDRP])_\\d+").containsMatchIn(o.optString("name", "").uppercase())
 
 @Composable
-internal fun PhotoContent() {
+internal fun PhotoContent(modifier: Modifier = Modifier.fillMaxSize()) {
     val ctx = LocalContext.current
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -164,7 +164,7 @@ internal fun PhotoContent() {
     val inside = rows.filter { !isOutsidePhoto(it) }
     val shown = when (tab) { 0 -> rows; 1 -> outside; else -> inside }
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SxCard {
             SxSectionTitle(
                 "远程照片",

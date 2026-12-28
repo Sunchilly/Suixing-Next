@@ -152,7 +152,7 @@ fun ControlPage(
             // 能力位过滤：一台车摆哪些按钮完全由车辆功能配置决定，换账号/换车自动跟着变
             val groups = CapCatalog.grouped(caps, mode == "ble")
             val hidden = CapCatalog.deniedCount(caps, mode == "ble")
-            val noCaps = caps == null || caps.length() == 0
+            val noCaps = (caps?.length() ?: 0) == 0
             if (noCaps) {
                 Text(
                     "未取到本车功能配置，先只显示基础指令；到车况页刷新一次即可恢复",
