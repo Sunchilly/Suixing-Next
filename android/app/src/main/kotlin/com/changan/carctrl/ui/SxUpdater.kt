@@ -52,17 +52,21 @@ object SxUpdater {
     private const val REPO = "Suixing-Key"
     private const val PREFS = "sx_update"
 
-    /** 无需登录、可公开读取的清单地址，按顺序尝试（国内网络对境外域名常被重置，故带加速镜像） */
+    /** 无需登录、可公开读取的清单地址，任一可用即可（国内网络对境外域名常被重置，故带多家加速镜像） */
     val MANIFEST_URLS = listOf(
         // github.com 的 blob?raw=true 走网页路由回源，镜像层不做长缓存，发版后立刻可读
         "https://ghproxy.net/https://github.com/$OWNER/$REPO/blob/main/update/update.json?raw=true",
         "https://cdn.jsdelivr.net/gh/$OWNER/$REPO@main/update/update.json",
+        "https://ghfast.top/https://raw.githubusercontent.com/$OWNER/$REPO/main/update/update.json",
+        "https://gh-proxy.com/https://raw.githubusercontent.com/$OWNER/$REPO/main/update/update.json",
         "https://ghproxy.net/https://raw.githubusercontent.com/$OWNER/$REPO/main/update/update.json",
         "https://raw.githubusercontent.com/$OWNER/$REPO/main/update/update.json"
     )
 
     /** 安装包的加速前缀：直连失败时依次套用（GitHub Release 资产同样会被网络重置） */
     private val MIRRORS = listOf(
+        "https://ghfast.top/",
+        "https://gh-proxy.com/",
         "https://ghproxy.net/"
     )
 
@@ -138,59 +142,95 @@ object SxUpdater {
 
     fun isNewer(ctx: Context, info: Info): Boolean = info.versionCode > currentCode(ctx)
 
-    /** 下载到 cacheDir/updates/app.apk，校验大小与 sha256；已存在且校验通过则直接复用 */
+    /**
+     * 下载到 cacheDir/updates/app.apk，严格校验大小与 sha256。
+     * 已下好且校验通过直接复用；下到一半中断的残留留在 app.apk.part，下次带 Range 续传，39MB 不用从头再来。
+     */
     fun download(ctx: Context, info: Info, onProgress: (Int) -> Unit): File {
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
         val out = File(dir, "app.apk")
-        if (out.exists() && out.length() > 0 && (info.sha256.isEmpty() || sha256(out) == info.sha256)) {
+        val part = File(dir, "app.apk.part")
+        if (okFile(out, info)) {
             SxLog.i(TAG, "download reuse cache ${out.length()}")
             onProgress(100)
             return out
         }
-        if (out.exists()) out.delete()
-        require(info.apkUrl.isNotEmpty()) { "清单缺少 apkUrl" }
+        require(info.apkUrl.startsWith("https://") || info.apkUrl.startsWith("http://")) { "清单 apkUrl 非法" }
         val candidates = ArrayList<String>()
         candidates.add(info.apkUrl)
         for (m in MIRRORS) candidates.add(m + info.apkUrl)
         var lastErr: Exception? = null
         for (u in candidates) {
             try {
-                fetchTo(u, out, info.sizeBytes, onProgress)
-                lastErr = null
-                break
+                fetchTo(u, part, info.sizeBytes, onProgress)
+                verify(part, info)
+                if (out.exists()) out.delete()
+                if (!part.renameTo(out)) {
+                    part.copyTo(out, overwrite = true)
+                    part.delete()
+                }
+                SxLog.i(TAG, "download ok size=${out.length()} sha256=${info.sha256.ifEmpty { "skip" }}")
+                onProgress(100)
+                return out
             } catch (e: Exception) {
                 lastErr = e
                 SxLog.w(TAG, "download fail src=$u : ${e.message ?: e.javaClass.simpleName}")
-                if (out.exists()) out.delete()
+                if (e is BadPayload) part.delete()   // 内容不对就别留着，免得下次续传出垃圾
             }
         }
-        if (lastErr != null) throw lastErr
-        if (out.length() <= 0) throw IllegalStateException("下载内容为空")
-        if (info.sizeBytes > 0 && out.length() != info.sizeBytes) {
-            SxLog.w(TAG, "size mismatch got=${out.length()} want=${info.sizeBytes}")
-        }
-        if (info.sha256.isNotEmpty()) {
-            val got = sha256(out)
-            if (got != info.sha256) {
-                out.delete()
-                throw IllegalStateException("校验不通过（sha256 不一致）")
-            }
-        }
-        SxLog.i(TAG, "download ok size=${out.length()} sha256=${info.sha256.ifEmpty { "skip" }}")
-        onProgress(100)
-        return out
+        throw lastErr ?: IllegalStateException("下载失败")
     }
 
-    /** 单次抓取到目标文件，边写边回调进度 */
-    private fun fetchTo(url: String, out: File, sizeHint: Long, onProgress: (Int) -> Unit) {
-        var conn: HttpURLConnection? = null
+    /** 大小 / 摘要不符即视为废包 */
+    private class BadPayload(msg: String) : Exception(msg)
+
+    private fun verify(f: File, info: Info) {
+        if (!f.exists() || f.length() <= 0) throw BadPayload("下载内容为空")
+        if (info.sizeBytes > 0 && f.length() != info.sizeBytes) {
+            throw BadPayload("大小不符 got=${f.length()} want=${info.sizeBytes}")
+        }
+        if (info.sha256.isNotEmpty()) {
+            val got = sha256(f)
+            if (got != info.sha256) throw BadPayload("校验不通过（sha256 不一致）")
+        }
+    }
+
+    /** 缓存包可用：大小对得上、摘要对得上才算数，缺字段就按已知信息判 */
+    private fun okFile(f: File, info: Info): Boolean {
+        if (!f.exists() || f.length() <= 0) return false
+        if (info.sizeBytes > 0 && f.length() != info.sizeBytes) {
+            f.delete()
+            return false
+        }
+        if (info.sha256.isNotEmpty() && sha256(f) != info.sha256) {
+            f.delete()
+            return false
+        }
+        return true
+    }
+
+    /** 单次抓取到 .part，已存在则从断点续传；不支持 Range 的服务端自动退回整包重下 */
+    private fun fetchTo(url: String, part: File, sizeHint: Long, onProgress: (Int) -> Unit) {
+        var have = if (part.exists()) part.length() else 0L
+        if (sizeHint > 0 && have >= sizeHint) {
+            part.delete()
+            have = 0L
+        }
+        val conn = openFollowing(url, 30000, if (have > 0) have else -1L)
         try {
-            conn = openFollowing(url, 30000)
-            val total = conn.contentLengthLong.takeIf { it > 0 } ?: sizeHint
+            if (have > 0 && conn.responseCode != 206) {
+                SxLog.w(TAG, "server no range, restart from 0")
+                have = 0L
+            }
+            val total = when {
+                sizeHint > 0 -> sizeHint
+                conn.contentLengthLong > 0 -> conn.contentLengthLong + have
+                else -> 0L
+            }
             conn.inputStream.use { ins ->
-                FileOutputStream(out).use { fos ->
+                FileOutputStream(part, have > 0).use { fos ->
                     val buf = ByteArray(256 * 1024)
-                    var done = 0L
+                    var done = have
                     var lastPct = -1
                     while (true) {
                         val n = ins.read(buf)
@@ -208,7 +248,7 @@ object SxUpdater {
                 }
             }
         } finally {
-            conn?.disconnect()
+            conn.disconnect()
         }
     }
 
@@ -272,8 +312,8 @@ object SxUpdater {
         }
     }
 
-    /** 手动跟随重定向（Release 资产会 302 到 CDN，跨域时默认不会自动跟随） */
-    private fun openFollowing(rawUrl: String, timeoutMs: Int): HttpURLConnection {
+    /** 手动跟随重定向（Release 资产会 302 到 CDN，跨域时默认不会自动跟随）；rangeFrom>0 时带上断点续传头 */
+    private fun openFollowing(rawUrl: String, timeoutMs: Int, rangeFrom: Long = -1L): HttpURLConnection {
         var cur = rawUrl
         var hop = 0
         while (true) {
@@ -283,6 +323,7 @@ object SxUpdater {
                 instanceFollowRedirects = false
                 setRequestProperty("User-Agent", "Suixing-Updater")
                 setRequestProperty("Accept", "*/*")
+                if (rangeFrom > 0) setRequestProperty("Range", "bytes=$rangeFrom-")
             }
             val code = c.responseCode
             if (code in 300..399 && hop < 5) {

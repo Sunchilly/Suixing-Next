@@ -29,6 +29,17 @@ public final class BootReceiver extends BroadcastReceiver {
             return;
         }
         Context ctx = context.getApplicationContext();
+        // 覆盖安装完成：清掉下载缓存里的安装包与续传残片，别老占着几十兆
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+            try {
+                java.io.File dir = new java.io.File(ctx.getCacheDir(), "updates");
+                java.io.File[] left = dir.listFiles();
+                if (left != null) for (java.io.File f : left) f.delete();
+                SxLog.i(TAG, "已清理更新缓存");
+            } catch (Throwable t) {
+                SxLog.w(TAG, "清理更新缓存失败 " + t);
+            }
+        }
         // 桌面小组件心跳：重启后系统侧的闹钟会被清空，这里补排一次，卡片才不会停在上次的数据
         try {
             com.changan.carctrl.WidgetLogic.keepAlive(ctx);

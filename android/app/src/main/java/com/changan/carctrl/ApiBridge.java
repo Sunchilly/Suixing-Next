@@ -792,11 +792,11 @@ public class ApiBridge {
             if (node instanceof JSONObject) {
                 JSONObject d = (JSONObject) node;
                 // 契约 /user/login 返回 token；本网关实测用 access_token，两者兼容取首个非空
-                String tk = firstNonEmpty(d, "access_token", "token", "accessToken");
+                String tk = CapsUtil.firstNonEmpty(d, "access_token", "token", "accessToken");
                 if (!tk.isEmpty()) {
                     android.content.SharedPreferences.Editor ed = sp.edit()
                         .putString("token", tk)
-                        .putString("refresh", firstNonEmpty(d, "refresh_token", "refreshToken"))
+                        .putString("refresh", CapsUtil.firstNonEmpty(d, "refresh_token", "refreshToken"))
                         .putString("phone", p.optString("phone", ""))
                         // 账号态登录一旦建立，就把过去遗留的开放平台与钥匙通道凭证清空，只保留一份账号会话
                         .putString("qr_token", "").putString("qr_secret", "")
@@ -804,7 +804,7 @@ public class ApiBridge {
                         .putLong("expiresAt", System.currentTimeMillis()
                                 + d.optLong("expires_in", d.optLong("expiresIn", 7200)) * 1000);
                     if (!d.optString("pinCode", "").isEmpty()) ed.putString("pinCode", d.optString("pinCode", ""));
-                    String uid = firstNonEmpty(d, "userId", "user_id");
+                    String uid = CapsUtil.firstNonEmpty(d, "userId", "user_id");
                     if (!uid.isEmpty()) ed.putString("userId", uid);
                     ed.apply();
                     r.put("loginOk", true);
@@ -893,11 +893,11 @@ public class ApiBridge {
                 String id = o.optString("carId", o.optString("id", ""));
                 if (!cid.isEmpty() && cid.equals(id)) { c = o; break; }
             }
-            String tryNick = firstNonEmpty(c, "carName", "nickName", "nickname", "vehicleName");
-            String uid = firstNonEmpty(c, "userId", "user_id", "ownerId", "memberId", "memberUserId", "uid");
-            if (uid.isEmpty()) uid = firstNonEmpty(r, "userId", "user_id", "ownerId", "memberId", "uid");
+            String tryNick = CapsUtil.firstNonEmpty(c, "carName", "nickName", "nickname", "vehicleName");
+            String uid = CapsUtil.firstNonEmpty(c, "userId", "user_id", "ownerId", "memberId", "memberUserId", "uid");
+            if (uid.isEmpty()) uid = CapsUtil.firstNonEmpty(r, "userId", "user_id", "ownerId", "memberId", "uid");
             if (uid.isEmpty()) {
-                String bg = firstNonEmpty(c, "belong");
+                String bg = CapsUtil.firstNonEmpty(c, "belong");
                 if (bg.length() >= 6 && bg.matches("[0-9]+")) uid = bg;
             }
             if (!uid.isEmpty()) sp.edit().putString("userId", uid).apply();
@@ -920,20 +920,20 @@ public class ApiBridge {
                 JSONObject o = arr.optJSONObject(i);
                 if (o == null) continue;
                 String v = o.optString("vin", "");
-                String f = funCodeOf(o);
+                String f = CapsUtil.funCodeOf(o);
                 if (!v.isEmpty() && !f.isEmpty()) ed.putString("funCode_" + v, f);
                 // 同一条响应里的 json 是车辆功能配置（#能力位 -> 0/1），按 VIN 存一份做界面能力判定
-                String cfg = cfgOf(o);
+                String cfg = CapsUtil.cfgOf(o);
                 if (!v.isEmpty() && !cfg.isEmpty()) ed.putString("cfg_" + v, cfg);
                 // belong 区分自有车与他人/共享车（官方以 "other" 标记），决定按钮是否可下发
-                String bg = firstNonEmpty(o, "belong");
+                String bg = CapsUtil.firstNonEmpty(o, "belong");
                 if (!v.isEmpty() && !bg.isEmpty()) ed.putString("belong_" + v, bg);
             }
-            String curFc = funCodeOf(c);
+            String curFc = CapsUtil.funCodeOf(c);
             if (!curFc.isEmpty()) ed.putString("funCode", curFc);
-            String curCfg = cfgOf(c);
+            String curCfg = CapsUtil.cfgOf(c);
             if (!curCfg.isEmpty()) ed.putString("cfg", curCfg);
-            String curBg = firstNonEmpty(c, "belong");
+            String curBg = CapsUtil.firstNonEmpty(c, "belong");
             if (!curBg.isEmpty()) ed.putString("belong", curBg);
             ed.apply();
             sp.edit().putString("cars", r.toString()).apply();
@@ -941,73 +941,7 @@ public class ApiBridge {
         return r;
     }
 
-    /** 从车辆对象提取 funCode 字符串（服务端可能返回 JSON 字符串或对象） */
-    private static String funCodeOf(JSONObject o) {
-        if (o == null) return "";
-        Object fc = o.opt("funCode");
-        if (fc instanceof String) return (String) fc;
-        if (fc instanceof JSONObject) return fc.toString();
-        return "";
-    }
-
-    /** 从车辆对象提取功能配置串（同一条车辆档案响应里的 json 字段，键为 #能力位） */
-    private static String cfgOf(JSONObject o) {
-        if (o == null) return "";
-        Object j = o.opt("json");
-        if (j instanceof String) return ((String) j).trim();
-        if (j instanceof JSONObject) return j.toString();
-        return "";
-    }
-
-    /**
-     * 把车辆功能配置里散落在各段落（carControl / toolkit/newService / remoteBaseControl / 空调段…）的
-     * "#能力位 -> 0|1" 拍平成一张表。缺失的键不落表，由界面按本地默认决定显示。
-     */
-    private static JSONObject capsOf(String cfgJson) {
-        JSONObject out = new JSONObject();
-        if (cfgJson == null) return out;
-        String s = cfgJson.trim();
-        if (s.isEmpty()) return out;
-        if (s.startsWith("{")) {
-            try { collectCaps(new JSONObject(s), out); } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
-        }
-        // 兼容从原始响应里整段复制的情况：内层 json 是字符串，引号被转义，需要先还原再解析
-        if (out.length() == 0) {
-            String un = s.replace("\\\"", "\"").replace("\\/", "/");
-            int a = un.indexOf('{'), b = un.lastIndexOf('}');
-            if (a >= 0 && b > a) {
-                try { collectCaps(new JSONObject(un.substring(a, b + 1)), out); } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
-            }
-        }
-        return out;
-    }
-
-    private static void collectCaps(Object o, JSONObject out) {
-        if (o instanceof JSONObject) {
-            JSONObject j = (JSONObject) o;
-            Iterator<String> it = j.keys();
-            while (it.hasNext()) {
-                String k = it.next();
-                Object v = j.opt(k);
-                if (k.startsWith("#")) {
-                    int n = -1;
-                    if (v instanceof Number) n = ((Number) v).intValue();
-                    else if (v instanceof String) {
-                        try { n = Integer.parseInt(((String) v).trim()); } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
-                    }
-                    if (n == 0 || n == 1) {
-                        try { out.put(k, n); } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
-                    }
-                    if (v instanceof JSONObject || v instanceof JSONArray) collectCaps(v, out);
-                } else if (v instanceof JSONObject || v instanceof JSONArray) {
-                    collectCaps(v, out);
-                }
-            }
-        } else if (o instanceof JSONArray) {
-            JSONArray a = (JSONArray) o;
-            for (int i = 0; i < a.length(); i++) collectCaps(a.opt(i), out);
-        }
-    }
+    // 车辆档案字段、#能力位拍平、指令清单收集都在 CapsUtil（纯逻辑，可单测）
 
     private JSONObject status(JSONObject p) throws Exception {
         // 未登录就是未登录：车况页应提示「请先登录」，不能伪装成「正在同步车辆信息」。
@@ -1055,7 +989,7 @@ public class ApiBridge {
         // App 前台拉到车况后同步到桌面卡片缓存并刷新，保证桌面与 App 内数据一致
         if (car.length() > 0) {
             // 车况里带 carName（用户自定义昵称，每人不同），同步给桌面卡片标题
-            String nick = firstNonEmpty(car, "carName", "nickName", "nickname");
+            String nick = CapsUtil.firstNonEmpty(car, "carName", "nickName", "nickname");
             if (!nick.isEmpty() && !nick.equals(sp.getString("carName", "")))
                 sp.edit().putString("carName", nick).apply();
             try { WidgetProvider.syncFromApp(ctx, car); } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
@@ -1068,16 +1002,7 @@ public class ApiBridge {
         return com.changan.carctrl.CarState.locked(car);
     }
 
-    private static String firstNonEmpty(JSONObject o, String... keys) {
-        for (String k : keys) {
-            Object v = o.opt(k);
-            if (v != null && v != JSONObject.NULL) {
-                String s = String.valueOf(v).trim();
-                if (!s.isEmpty() && !"null".equalsIgnoreCase(s)) return s;
-            }
-        }
-        return "";
-    }
+    // 车辆字段挑选见 CapsUtil.firstNonEmpty
 
     private JSONObject capabilities() throws Exception {
         JSONObject out = new JSONObject();
@@ -1085,7 +1010,7 @@ public class ApiBridge {
         // 不读网络、不看当前车，方便没有对应硬件的账号验证按钮是否会出现。
         String preview = sp.getString("cfg_preview", "");
         if (!preview.isEmpty()) {
-            JSONObject caps = capsOf(preview);
+            JSONObject caps = CapsUtil.capsOf(preview);
             out.put("code", 0).put("msg", "preview").put("preview", true)
                .put("cmds", new JSONArray()).put("caps", caps);
             SxLog.i(TAG, "capabilities(preview) => caps=" + caps.length() + " cfgLen=" + preview.length());
@@ -1105,10 +1030,10 @@ public class ApiBridge {
                 try { d = new JSONObject(ds); } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
             }
         }
-        walk(d, cmds);
+        CapsUtil.walk(d, cmds);
         // 指令有效性：同一条返回里 valid=false 的指令（未开通/不适用）单独收一份，界面置灰而不是直接藏掉
         Set<String> invalid = new java.util.HashSet<>();
-        walkInvalid(d, invalid);
+        CapsUtil.walkInvalid(d, invalid);
         // 车辆功能配置（#能力位 0/1）：优先当前车缓存，缺失时按 VIN 取；仍为空则从车辆列表补一次
         String cfg = sp.getString("cfg", "");
         if (cfg.isEmpty()) {
@@ -1138,44 +1063,14 @@ public class ApiBridge {
         boolean shared = "other".equalsIgnoreCase(belong.trim());
         out.put("belong", belong);
         out.put("perm", shared ? "shared" : "owner");
-        JSONObject caps = capsOf(cfg);
+        JSONObject caps = CapsUtil.capsOf(cfg);
         out.put("caps", caps);
         SxLog.i(TAG, "capabilities => cmds=" + cmds.length() + " caps=" + caps.length()
                 + " invalid=" + invalid.size() + " belong=" + belong + " cfgLen=" + cfg.length());
         return out;
     }
 
-    /**
-     * 收集「看得见但点不了」的指令：同一层里带 cmd/command/action 字段且 valid 显式为假。
-     * 只认显式 valid，缺失 valid 的条目视为有效，避免把正常指令误置灰。
-     */
-    private static void walkInvalid(Object o, Set<String> bad) {
-        if (o instanceof JSONObject) {
-            JSONObject j = (JSONObject) o;
-            String cmd = "";
-            Iterator<String> it = j.keys();
-            while (it.hasNext()) {
-                String k = it.next();
-                if (k.startsWith("#")) continue;
-                if (k.toLowerCase().matches(".*(cmd|command|action).*") && j.opt(k) instanceof String && cmd.isEmpty()) {
-                    cmd = ((String) j.opt(k)).trim();
-                }
-            }
-            if (!cmd.isEmpty() && j.has("valid")) {
-                Object v = j.opt("valid");
-                boolean ok = v instanceof Boolean ? ((Boolean) v) : "true".equalsIgnoreCase(String.valueOf(v));
-                if (!ok) bad.add(cmd);
-            }
-            Iterator<String> it2 = j.keys();
-            while (it2.hasNext()) {
-                Object v = j.opt(it2.next());
-                if (v instanceof JSONObject || v instanceof JSONArray) walkInvalid(v, bad);
-            }
-        } else if (o instanceof JSONArray) {
-            JSONArray a = (JSONArray) o;
-            for (int i = 0; i < a.length(); i++) walkInvalid(a.opt(i), bad);
-        }
-    }
+    // 「看得见但点不了」的指令收集见 CapsUtil.walkInvalid
 
     /** 解析一段车辆功能配置文本（车辆列表里的 json 字段原文），只回能力位，不落盘 */
     private JSONObject capsParse(JSONObject p) {
@@ -1184,7 +1079,7 @@ public class ApiBridge {
             Object v = p.opt("json");
             if (v instanceof JSONObject) raw = v.toString();
         }
-        JSONObject caps = capsOf(raw);
+        JSONObject caps = CapsUtil.capsOf(raw);
         return new JSONObject().put("ok", true).put("len", raw.length()).put("caps", caps);
     }
 
@@ -1199,24 +1094,10 @@ public class ApiBridge {
         sp.edit().putString("cfg_preview", raw).apply();
         SxLog.i(TAG, "capsPreview saved len=" + raw.length());
         return new JSONObject().put("ok", true).put("preview", true)
-            .put("caps", capsOf(raw));
+            .put("caps", CapsUtil.capsOf(raw));
     }
 
-    private static void walk(Object o, JSONArray cmds) {
-        if (o instanceof JSONObject) {
-            Iterator<String> it = ((JSONObject) o).keys();
-            while (it.hasNext()) {
-                String k = it.next();
-                Object v = ((JSONObject) o).opt(k);
-                if (k.toLowerCase().matches(".*(cmd|command|action|code).*") && v instanceof String) {
-                    if (!cmds.toString().contains((String) v)) cmds.put(v);
-                } else walk(v, cmds);
-            }
-        } else if (o instanceof JSONArray) {
-            JSONArray a = (JSONArray) o;
-            for (int i = 0; i < a.length(); i++) walk(a.opt(i), cmds);
-        }
-    }
+    // 指令名遍历见 CapsUtil.walk
 
     /**
      * 签发通道：认领优先，云端没有就提交申请单领一把新钥匙，再轮询下载。
@@ -1284,7 +1165,7 @@ public class ApiBridge {
                         JSONObject out = new JSONObject()
                             .put("ok", true)
                             .put("code", 0).put("msg", "").put("carStatus", car).put("src", "openapi");
-                        String nick = firstNonEmpty(car, "carName", "nickName", "nickname");
+                        String nick = CapsUtil.firstNonEmpty(car, "carName", "nickName", "nickname");
                         if (!nick.isEmpty() && !nick.equals(sp.getString("carName", "")))
                             sp.edit().putString("carName", nick).apply();
                         try { WidgetProvider.syncFromApp(ctx, car); } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
@@ -1557,7 +1438,7 @@ public class ApiBridge {
             JSONObject out = new JSONObject();
             out.put("code", d.opt("code"));
             out.put("msg", d.optString("msg", ""));
-            out.put("points", extractTrackPoints(d.opt("data")));
+            out.put("points", TrackUtil.extractTrackPoints(d.opt("data")));
             return out;
         }
         JSONObject r = request(BASE + "/appserver/api/cardata/historyTrack", "POST",
@@ -1604,64 +1485,7 @@ public class ApiBridge {
         return out;
     }
 
-    /** 从轨迹详情响应中尽力提取 [lng,lat] 点（兼容多种字段命名） */
-    private static JSONArray extractTrackPoints(Object data) throws Exception {
-        final java.util.List<double[]> pts = new java.util.ArrayList<>();
-        final java.util.Set<String> seen = new java.util.HashSet<>();
-        extractPointsWalk(data, 0, pts, seen);
-        JSONArray out = new JSONArray();
-        for (double[] pt : pts) {
-            JSONArray a = new JSONArray(); a.put(pt[0]); a.put(pt[1]); out.put(a);
-        }
-        return out;
-    }
-    private static void addTrackPoint(double lng, double lat, java.util.List<double[]> pts, java.util.Set<String> seen) {
-        if (Double.isNaN(lng) || Double.isNaN(lat) || Double.isInfinite(lng) || Double.isInfinite(lat)) return;
-        if (Math.abs(lng) <= 90 && Math.abs(lat) > 90) { double t = lng; lng = lat; lat = t; }
-        if (Math.abs(lng) > 180 || Math.abs(lat) > 90) return;
-        if (Math.abs(lng) < 1 && Math.abs(lat) < 1) return;
-        String k = String.format(java.util.Locale.US, "%.6f,%.6f", lng, lat);
-        if (!seen.add(k)) return;
-        pts.add(new double[]{lng, lat});
-    }
-    private static Double optDbl(JSONObject o, String... ks) {
-        for (String k : ks) {
-            if (o.has(k) && !o.isNull(k)) { Double d = numOrNull(o.opt(k)); if (d != null) return d; }
-        }
-        return null;
-    }
-    private static void extractPointsWalk(Object o, int depth, java.util.List<double[]> pts, java.util.Set<String> seen) {
-        if (o == null || o == JSONObject.NULL || depth > 6) return;
-        if (o instanceof String) {
-            java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("(-?\\d{1,3}\\.\\d{3,})\\s*[, ]\\s*(-?\\d{1,2}\\.\\d{3,})").matcher((String) o);
-            while (m.find()) addTrackPoint(Double.parseDouble(m.group(1)), Double.parseDouble(m.group(2)), pts, seen);
-            return;
-        }
-        if (o instanceof JSONArray) {
-            JSONArray a = (JSONArray) o;
-            if (a.length() >= 2 && !(a.opt(0) instanceof JSONObject) && !(a.opt(0) instanceof JSONArray)
-                && !(a.opt(1) instanceof JSONObject) && !(a.opt(1) instanceof JSONArray)) {
-                Double lng = numOrNull(a.opt(0)), lat = numOrNull(a.opt(1));
-                if (lng != null && lat != null) { addTrackPoint(lng, lat, pts, seen); return; }
-            }
-            for (int i = 0; i < a.length(); i++) extractPointsWalk(a.opt(i), depth + 1, pts, seen);
-            return;
-        }
-        if (o instanceof JSONObject) {
-            JSONObject jo = (JSONObject) o;
-            Double lng = optDbl(jo, "lng", "lon", "longitude", "gcjLng", "gcjLon", "bdLng", "bdLon", "wgsLng", "wgsLon", "x", "aLng");
-            Double lat = optDbl(jo, "lat", "latitude", "gcjLat", "bdLat", "wgsLat", "y", "aLat");
-            if (lng != null && lat != null) { addTrackPoint(lng, lat, pts, seen); return; }
-            Iterator<String> it = jo.keys();
-            while (it.hasNext()) {
-                String k = it.next();
-                if (k.matches("(?i).*(point|track|gps|path|locat|coord|route|line|list|data|pos).*")) {
-                    extractPointsWalk(jo.opt(k), depth + 1, pts, seen);
-                }
-            }
-        }
-    }
+    // 轨迹点提取（多字段名兼容、经纬颠倒纠正、去重）见 TrackUtil
 
     /** 远程拍照相册（车外 360 全景 + 车内拍照） */
     private JSONObject photos(JSONObject p) throws Exception {
@@ -1846,14 +1670,14 @@ public class ApiBridge {
                     if (o == null) continue;
                     String id = o.optString("carId", o.optString("id", ""));
                     if (cid.equals(id)) {
-                        String nick = firstNonEmpty(o, "carName", "nickName", "nickname", "vehicleName");
+                        String nick = CapsUtil.firstNonEmpty(o, "carName", "nickName", "nickname", "vehicleName");
                         if (!nick.isEmpty()) ed.putString("carName", nick);
                         // 切车同步该车 VIN / funCode（服务端按 VIN/配置码下发）
                         String v = o.optString("vin", "");
                         if (!v.isEmpty()) targetVin = v;
-                        String f = funCodeOf(o);
+                        String f = CapsUtil.funCodeOf(o);
                         if (!f.isEmpty()) targetFc = f;
-                        String cf = cfgOf(o);
+                        String cf = CapsUtil.cfgOf(o);
                         if (!cf.isEmpty()) targetCfg = cf;
                         break;
                     }
