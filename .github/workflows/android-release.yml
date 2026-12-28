@@ -184,8 +184,34 @@ jobs:
           TAG="${TAG_INPUT:-v$VN}"
           FILE="${{ steps.apk.outputs.file }}"
           python3 - "$VN" "$VC" "$TAG" "$FILE" "${{ steps.apk.outputs.size }}" "${{ steps.apk.outputs.sha }}" <<'PY'
-          import json, sys, pathlib, datetime
+          import json, re, sys, pathlib, datetime
           vn, vc, tag, fname, size, sha = sys.argv[1:7]
+          # 公告必须跟着版本走：从 CHANGELOG 顶部这一版的「改动要点」提取条目，
+          # 直接写进清单 notes。不回填 notes 的话，客户端弹窗会一直显示上一版甚至更早的公告
+          # 公告必须跟着版本走：优先取这一版的「### 公告」（面向用户的说法），
+          # 没有才退回「### 改动要点」。不回填 notes 的话，客户端弹窗会一直显示上一版甚至更早的公告
+          cl = pathlib.Path('CHANGELOG.md').read_text(encoding='utf-8')
+          blk = re.search(r'^## .*?\n(.*?)(?=^## |\Z)', cl, re.S | re.M)
+          notes = []
+          if blk:
+              seg = (re.search(r'^###?\s*公告\n(.*?)(?=^###? |\Z)', blk.group(1), re.S | re.M)
+                     or re.search(r'^###?\s*改动要点\n(.*?)(?=^###? |\Z)', blk.group(1), re.S | re.M))
+              if seg:
+                  for line in seg.group(1).splitlines():
+                      s = line.strip()
+                      if not s.startswith('- '):
+                          continue
+                      s = s[2:].strip()
+                      s = re.sub(r'`([^`]*)`', r'\1', s)      # 去掉行内代码标记
+                      s = s.replace('**', '')                  # 去掉加粗标记
+                      s = re.sub(r'\s+', ' ', s)
+                      if len(s) > 90:
+                          s = s[:88].rstrip('，。；、 ') + '…'
+                      if s:
+                          notes.append(s)
+          notes = notes[:6]
+          if not notes:
+              notes = [f'随行 v{vn}：本次为常规更新，安装后即可使用']
           p = pathlib.Path('update/update.json')
           data = json.loads(p.read_text(encoding='utf-8'))
           data.update({
@@ -196,9 +222,10 @@ jobs:
               'sha256': sha,
               'pageUrl': 'https://github.com/Sunchilly/Suixing-Key/releases',
               'publishedAt': datetime.date.today().isoformat(),
+              'notes': notes,
           })
           p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-          print('update.json 已回填', vn, vc)
+          print('update.json 已回填', vn, vc, '公告', len(notes), '条')
           PY
           git config user.name 'Sunchilly'
           git config user.email 'sunchilly@users.noreply.github.com'

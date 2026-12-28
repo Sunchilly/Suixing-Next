@@ -382,6 +382,11 @@ fun SxUpdateDialog(
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(8.dp))
+                if (info.notes.isEmpty()) {
+                    // 清单没带公告时也要说一句，不能只剩版本号干瞪着
+                    Text("本次为常规更新，安装后即可使用", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(4.dp))
+                }
                 info.notes.take(8).forEach { line ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
                         Text("· ", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
