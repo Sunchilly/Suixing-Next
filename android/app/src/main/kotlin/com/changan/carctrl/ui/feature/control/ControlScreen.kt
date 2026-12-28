@@ -7,8 +7,10 @@ import com.changan.carctrl.ui.feature.trace.*
 import com.changan.carctrl.ui.feature.maint.*
 import com.changan.carctrl.ui.feature.mine.*
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,16 +45,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
-internal data class Cmd(val cmd: String, val label: String, val warn: Boolean = false)
-
-internal val commands = listOf(
-    Cmd("UnLockDoor", "解锁"), Cmd("LockDoor", "闭锁"),
-    Cmd("OpenWindow", "开车窗"), Cmd("CloseWindow", "关车窗"), Cmd("WindowSlit", "车窗留缝"),
-    Cmd("OpenTrunk", "开尾门", true), Cmd("CloseTrunk", "关尾门"),
-    Cmd("OpenEngine", "远程启动", true), Cmd("CloseEngine", "远程熄火", true),
-    Cmd("RemoteSearchCar", "寻车"), Cmd("FlashLight", "闪灯"), Cmd("Whistle", "鸣笛", true),
-    Cmd("OpenAir", "开空调"), Cmd("CloseAir", "关空调")
+internal data class Cmd(
+    val cmd: String,
+    val label: String,
+    val warn: Boolean = false,
+    /** 指令参数：云端按 URL query 拼，值统一字符串 */
+    val params: JSONObject? = null,
+    /** 按钮唯一键：同一指令的「开/关」两个按钮靠它区分高亮 */
+    val id: String = cmd
 )
 
 /** 蓝牙直连协议只认这 7 条，其余能力必须走云端，别在近场模式下摆一排按不动的按钮 */
@@ -61,6 +63,7 @@ internal val bleCapable = setOf(
     "RemoteSearchCar", "OpenTrunk", "CloseTrunk"
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ControlPage(
     mode: String,
@@ -81,10 +84,23 @@ fun ControlPage(
     val ui by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.start(ctx) }
 
+    // 车辆功能配置（#能力位 0/1）：进页面拉一次，拿不到就按全支持处理
+    var caps by remember { mutableStateOf<JSONObject?>(null) }
+    // 无硬件预览：粘贴别的车的配置后，按钮完全按那份配置渲染，用来验证「他的车会看到什么」
+    var preview by remember { mutableStateOf(false) }
+    var reload by remember { mutableStateOf(0) }
+    var capsDlg by remember { mutableStateOf(false) }
+    var capsTxt by remember { mutableStateOf("") }
+    LaunchedEffect(reload) {
+        val r = runCatching { CarApi.capabilities(ctx) }.getOrNull()
+        caps = r?.optJSONObject("caps")
+        preview = r?.optBoolean("preview", false) ?: false
+    }
+
     val runCmd: (Cmd) -> Unit = { c ->
-        busy = c.cmd
+        busy = c.id
         scope.launch {
-            val r = CarApi.control(ctx, c.cmd)
+            val r = CarApi.control(ctx, c.cmd, c.params)
             busy = ""
             val ok = r.optBoolean("ok", false)
             toast(ctx, if (ok) "${c.label}已下发" else "${c.label}失败：" +
@@ -101,23 +117,53 @@ fun ControlPage(
                 Text(
                     if (mode == "ble") "近场控车" else "远程控车",
                     fontSize = 10.5.sp, letterSpacing = 1.6.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.combinedClickable(
+                        onClick = {},
+                        onLongClick = { capsDlg = true }
+                    )
                 )
+                if (preview) {
+                    Spacer(Modifier.size(6.dp))
+                    Text("预览", fontSize = 9.5.sp, color = MaterialTheme.colorScheme.primary)
+                }
                 Spacer(Modifier.weight(1f))
                 ChannelPill(mode, onSwitchMode)
             }
             Spacer(Modifier.height(14.dp))
-            val shown = if (mode == "ble") commands.filter { it.cmd in bleCapable } else commands
-            shown.chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    row.forEach { c ->
-                        CmdButton(c, busy == c.cmd, Modifier.weight(1f)) {
-                            if (c.warn) pending = c else runCmd(c)
+            // 能力位过滤：一台车摆哪些按钮完全由车辆功能配置决定，换账号/换车自动跟着变
+            val groups = CapCatalog.grouped(caps, mode == "ble")
+            val hidden = CapCatalog.deniedCount(caps, mode == "ble")
+            if (hidden > 0) {
+                Text(
+                    "本车配置未开放 $hidden 项指令，已隐藏",
+                    fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            if (groups.isEmpty()) {
+                Text(
+                    "本车未下发可控能力，先刷新车况或稍后重试；长按标题可粘贴其它车辆配置预览",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            groups.forEach { (group, nodes) ->
+                Text(
+                    group.title, fontSize = 10.5.sp, letterSpacing = 1.4.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                nodes.map { CapCatalog.toCmd(it) }.chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEach { c ->
+                            CmdButton(c, busy == c.id, Modifier.weight(1f)) {
+                                if (c.warn) pending = c else runCmd(c)
+                            }
                         }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    Spacer(Modifier.height(10.dp))
                 }
-                Spacer(Modifier.height(10.dp))
             }
         }
 
@@ -307,6 +353,48 @@ fun ControlPage(
             )
         }
         Spacer(Modifier.height(4.dp))
+    }
+
+    if (capsDlg) {
+        AlertDialog(
+            onDismissRequest = { capsDlg = false },
+            title = { Text("车辆能力配置", fontSize = 16.sp) },
+            text = {
+                Column {
+                    Text(
+                        "粘贴任意一台车的车辆档案 json（官方车辆列表接口里每台车的 json 字段原文），" +
+                            "控车页会完全按它的能力位渲染按钮，用来验证别人账号登录后能看到哪些功能。" +
+                            "留空保存即恢复正常。",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = capsTxt, onValueChange = { capsTxt = it },
+                        modifier = Modifier.fillMaxWidth().height(180.dp),
+                        placeholder = { Text("{\"#doorBtn\":1,\"#sunroofOpen\":0,…}", fontSize = 11.sp) },
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val t = capsTxt.trim()
+                    capsDlg = false
+                    scope.launch {
+                        val r = runCatching { CarApi.capsPreview(ctx, t) }.getOrNull()
+                        val ok = r?.optBoolean("ok", false) ?: false
+                        if (ok) {
+                            val n = r?.optJSONObject("caps")?.length() ?: 0
+                            toast(ctx, if (t.isEmpty()) "已恢复正常配置" else "预览已保存：识别 $n 个能力位")
+                            reload++
+                        } else toast(ctx, "保存失败：" + jstr(r, "msg", "error").ifEmpty { "配置无法解析" })
+                    }
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { capsDlg = false }) { Text("取消") }
+            }
+        )
     }
 
     val p = pending

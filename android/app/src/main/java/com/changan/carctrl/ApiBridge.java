@@ -568,6 +568,8 @@ public class ApiBridge {
                 case "cars": return cars().toString();
                 case "status": return statusSmart(p).toString();
                 case "capabilities": return capabilities().toString();
+                case "capsParse": return capsParse(p).toString();
+                case "capsPreview": return capsPreview(p).toString();
                 case "exec": return controlSmart(p).toString();
                 case "driving": return driving(p).toString();
                 case "trajectory": return trajectory(p).toString();
@@ -722,12 +724,12 @@ public class ApiBridge {
     private void clearCarState() {
         SharedPreferences.Editor ed = sp.edit()
                 .remove("carId").remove("vin").remove("carName").remove("cars")
-                .remove("userId").remove("pinCode").remove("funCode")
-                .remove("token").remove("refresh").remove("expiresAt")
+                .remove("userId").remove("pinCode").remove("funCode").remove("cfg")
+                .remove("token").remove("refresh").remove("expiresAt").remove("cfg_preview")
                 .remove("kc_token").remove("kc_refresh").remove("kc_uid").remove("kc_exp")
                 .remove("device_reported");
         for (String k : sp.getAll().keySet()) {
-            if (k != null && k.startsWith("funCode_")) ed.remove(k);
+            if (k != null && (k.startsWith("funCode_") || k.startsWith("cfg_"))) ed.remove(k);
         }
         ed.apply();
         SxLog.i(TAG, "换号登录：已清空上一账号的会话与车辆状态");
@@ -929,9 +931,14 @@ public class ApiBridge {
                 String v = o.optString("vin", "");
                 String f = funCodeOf(o);
                 if (!v.isEmpty() && !f.isEmpty()) ed.putString("funCode_" + v, f);
+                // 同一条响应里的 json 是车辆功能配置（#能力位 -> 0/1），按 VIN 存一份做界面能力判定
+                String cfg = cfgOf(o);
+                if (!v.isEmpty() && !cfg.isEmpty()) ed.putString("cfg_" + v, cfg);
             }
             String curFc = funCodeOf(c);
             if (!curFc.isEmpty()) ed.putString("funCode", curFc);
+            String curCfg = cfgOf(c);
+            if (!curCfg.isEmpty()) ed.putString("cfg", curCfg);
             ed.apply();
             sp.edit().putString("cars", r.toString()).apply();
         }
@@ -945,6 +952,65 @@ public class ApiBridge {
         if (fc instanceof String) return (String) fc;
         if (fc instanceof JSONObject) return fc.toString();
         return "";
+    }
+
+    /** 从车辆对象提取功能配置串（同一条车辆档案响应里的 json 字段，键为 #能力位） */
+    private static String cfgOf(JSONObject o) {
+        if (o == null) return "";
+        Object j = o.opt("json");
+        if (j instanceof String) return ((String) j).trim();
+        if (j instanceof JSONObject) return j.toString();
+        return "";
+    }
+
+    /**
+     * 把车辆功能配置里散落在各段落（carControl / toolkit/newService / remoteBaseControl / 空调段…）的
+     * "#能力位 -> 0|1" 拍平成一张表。缺失的键不落表，由界面按本地默认决定显示。
+     */
+    private static JSONObject capsOf(String cfgJson) {
+        JSONObject out = new JSONObject();
+        if (cfgJson == null) return out;
+        String s = cfgJson.trim();
+        if (s.isEmpty()) return out;
+        if (s.startsWith("{")) {
+            try { collectCaps(new JSONObject(s), out); } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
+        }
+        // 兼容从原始响应里整段复制的情况：内层 json 是字符串，引号被转义，需要先还原再解析
+        if (out.length() == 0) {
+            String un = s.replace("\\\"", "\"").replace("\\/", "/");
+            int a = un.indexOf('{'), b = un.lastIndexOf('}');
+            if (a >= 0 && b > a) {
+                try { collectCaps(new JSONObject(un.substring(a, b + 1)), out); } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
+            }
+        }
+        return out;
+    }
+
+    private static void collectCaps(Object o, JSONObject out) {
+        if (o instanceof JSONObject) {
+            JSONObject j = (JSONObject) o;
+            Iterator<String> it = j.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                Object v = j.opt(k);
+                if (k.startsWith("#")) {
+                    int n = -1;
+                    if (v instanceof Number) n = ((Number) v).intValue();
+                    else if (v instanceof String) {
+                        try { n = Integer.parseInt(((String) v).trim()); } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
+                    }
+                    if (n == 0 || n == 1) {
+                        try { out.put(k, n); } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
+                    }
+                    if (v instanceof JSONObject || v instanceof JSONArray) collectCaps(v, out);
+                } else if (v instanceof JSONObject || v instanceof JSONArray) {
+                    collectCaps(v, out);
+                }
+            }
+        } else if (o instanceof JSONArray) {
+            JSONArray a = (JSONArray) o;
+            for (int i = 0; i < a.length(); i++) collectCaps(a.opt(i), out);
+        }
     }
 
     private JSONObject status(JSONObject p) throws Exception {
@@ -1019,7 +1085,17 @@ public class ApiBridge {
 
     private JSONObject capabilities() throws Exception {
         JSONObject out = new JSONObject();
-        if (token().isEmpty() || carId().isEmpty()) { out.put("cmds", new JSONArray()); return out; }
+        // 无硬件预览：本机存了一份别的车的车辆功能配置时，直接用它的 #能力位 渲染按钮，
+        // 不读网络、不看当前车，方便没有对应硬件的账号验证按钮是否会出现。
+        String preview = sp.getString("cfg_preview", "");
+        if (!preview.isEmpty()) {
+            JSONObject caps = capsOf(preview);
+            out.put("code", 0).put("msg", "preview").put("preview", true)
+               .put("cmds", new JSONArray()).put("caps", caps);
+            SxLog.i(TAG, "capabilities(preview) => caps=" + caps.length() + " cfgLen=" + preview.length());
+            return out;
+        }
+        if (token().isEmpty() || carId().isEmpty()) { out.put("cmds", new JSONArray()); out.put("caps", new JSONObject()); return out; }
         JSONObject f = new JSONObject().put("token", token()).put("carId", carId()).put("isNev", "0");
         JSONObject r = request(BASE + "/api/car/getControlInfo", "POST", form(f));
         final JSONArray cmds = new JSONArray();
@@ -1034,10 +1110,55 @@ public class ApiBridge {
             }
         }
         walk(d, cmds);
+        // 车辆功能配置（#能力位 0/1）：优先当前车缓存，缺失时按 VIN 取；仍为空则从车辆列表补一次
+        String cfg = sp.getString("cfg", "");
+        if (cfg.isEmpty()) {
+            String vin = sp.getString("vin", "");
+            if (!vin.isEmpty()) cfg = sp.getString("cfg_" + vin, "");
+        }
+        if (cfg.isEmpty()) {
+            try {
+                cars();
+                cfg = sp.getString("cfg", "");
+                if (cfg.isEmpty()) {
+                    String vin = sp.getString("vin", "");
+                    if (!vin.isEmpty()) cfg = sp.getString("cfg_" + vin, "");
+                }
+            } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
+        }
         out.put("code", r.opt("code"));
         out.put("msg", r.opt("msg"));
         out.put("cmds", cmds);
+        JSONObject caps = capsOf(cfg);
+        out.put("caps", caps);
+        SxLog.i(TAG, "capabilities => cmds=" + cmds.length() + " caps=" + caps.length()
+                + " cfgLen=" + cfg.length());
         return out;
+    }
+
+    /** 解析一段车辆功能配置文本（车辆列表里的 json 字段原文），只回能力位，不落盘 */
+    private JSONObject capsParse(JSONObject p) {
+        String raw = p.optString("json", "").trim();
+        if (raw.isEmpty()) {
+            Object v = p.opt("json");
+            if (v instanceof JSONObject) raw = v.toString();
+        }
+        JSONObject caps = capsOf(raw);
+        return new JSONObject().put("ok", true).put("len", raw.length()).put("caps", caps);
+    }
+
+    /** 存/清无硬件预览用的车辆功能配置：json 传空串即清除 */
+    private JSONObject capsPreview(JSONObject p) {
+        String raw = p.optString("json", "").trim();
+        if (raw.isEmpty()) {
+            sp.edit().remove("cfg_preview").apply();
+            SxLog.i(TAG, "capsPreview cleared");
+            return new JSONObject().put("ok", true).put("preview", false);
+        }
+        sp.edit().putString("cfg_preview", raw).apply();
+        SxLog.i(TAG, "capsPreview saved len=" + raw.length());
+        return new JSONObject().put("ok", true).put("preview", true)
+            .put("caps", capsOf(raw));
     }
 
     private static void walk(Object o, JSONArray cmds) {
@@ -1672,6 +1793,7 @@ public class ApiBridge {
         String targetVin = p.optString("vin", "").trim();
         if (targetVin.isEmpty()) targetVin = sp.getString("vin", "");
         String targetFc = "";
+        String targetCfg = "";
         SharedPreferences.Editor ed = sp.edit().putString("carId", cid);
         // 切车后按 carId 从云端车辆列表缓存同步对应昵称 / VIN / funCode（每位用户不同）
         try {
@@ -1690,6 +1812,8 @@ public class ApiBridge {
                         if (!v.isEmpty()) targetVin = v;
                         String f = funCodeOf(o);
                         if (!f.isEmpty()) targetFc = f;
+                        String cf = cfgOf(o);
+                        if (!cf.isEmpty()) targetCfg = cf;
                         break;
                     }
                 }
@@ -1701,7 +1825,15 @@ public class ApiBridge {
         }
         if (!targetVin.isEmpty()) ed.putString("vin", targetVin);
         if (!targetFc.isEmpty()) ed.putString("funCode", targetFc);
+        // 切车同步该车功能配置：优先本次列表里的，其次按目标 VIN 的专属缓存
+        if (targetCfg.isEmpty() && !targetVin.isEmpty()) targetCfg = sp.getString("cfg_" + targetVin, "");
+        if (!targetCfg.isEmpty()) {
+            ed.putString("cfg", targetCfg);
+            if (!targetVin.isEmpty()) ed.putString("cfg_" + targetVin, targetCfg);
+        }
         ed.apply();
+        // 切车即退出「无硬件预览」，否则会把上一台车的配置带到新车界面上
+        sp.edit().remove("cfg_preview").apply();
         return new JSONObject().put("ok", true);
     }
 

@@ -26,6 +26,14 @@ object CarApi {
     /** 云端下发的可控指令集：只含这台车实际支持的能力，界面按它决定摆不摆按钮 */
     suspend fun capabilities(ctx: Context): JSONObject = call(ctx, "capabilities")
 
+    /** 只解析一份车辆档案 json，回识别到的 #能力位，不落盘（用于粘贴后先看一眼） */
+    suspend fun capsParse(ctx: Context, json: String): JSONObject =
+        call(ctx, "capsParse", JSONObject().put("json", json))
+
+    /** 存/清「无硬件预览」配置：传空串即恢复正常；存了之后 capabilities 只按它渲染 */
+    suspend fun capsPreview(ctx: Context, json: String): JSONObject =
+        call(ctx, "capsPreview", JSONObject().put("json", json))
+
     /** 控车指令：与 web 版一致，pin 随指令一起带上（没设过就传空串，由云端决定是否要求） */
     suspend fun control(ctx: Context, cmd: String, params: JSONObject? = null): JSONObject {
         val req = JSONObject().put("cmd", cmd).put("pin", SxPrefs.pin(ctx))
