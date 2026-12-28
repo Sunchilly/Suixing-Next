@@ -31,7 +31,7 @@ val keystorePath = signingValue("storeFile", "SX_KEYSTORE").ifBlank { "local/sig
 val keystoreFile = File(rootDir2, keystorePath)
 
 android {
-    namespace = "com.changan.carctrl"
+    namespace = "com.suixing.carctrl"
     compileSdk = 37
     buildToolsVersion = "37.0.0"
     ndkVersion = "27.3.13750724"
@@ -44,11 +44,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.changan.carctrl"
+        applicationId = "com.suixing.carctrl"
         minSdk = 26
         targetSdk = 37
-        versionCode = 326
-        versionName = "5.3.5"
+        versionCode = 1
+        versionName = "1.0"
 
         // 调试期可注入的设备标识（32 位十六进制），用于与车厂 App 的标识做同源对照。
         // 留空则一律按本机 ANDROID_ID 现算。值放 local/signing/keystore.properties（不入库）

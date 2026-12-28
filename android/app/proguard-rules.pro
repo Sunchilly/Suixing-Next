@@ -7,27 +7,27 @@
 #   3. 钥匙链路里的加密工具类是按字符串反射定位的（见 EngineSelfTest 的 DK_CLASS）。
 
 # ---- 1. 系统实例化的组件 ----
--keep public class com.changan.carctrl.ui.NativeMainActivity { *; }
+-keep public class com.suixing.carctrl.ui.NativeMainActivity { *; }
 -keep class * extends android.app.Activity
 -keep class * extends android.app.Service
 -keep class * extends android.content.BroadcastReceiver
 -keep class * extends android.content.ContentProvider
 -keep class * extends android.appwidget.AppWidgetProvider
--keep class com.changan.carctrl.Widget* { *; }
+-keep class com.suixing.carctrl.Widget* { *; }
 
 # ---- 2. JNI 绑定 ----
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;
 }
--keep class com.changan.carctrl.engine.sxkey.** { *; }
--keep class com.changan.carctrl.key.** { *; }
--keep class com.changan.carctrl.gl.** { *; }
--keep class com.changan.carctrl.cloud.** { *; }
+-keep class com.suixing.carctrl.engine.sxkey.** { *; }
+-keep class com.suixing.carctrl.key.** { *; }
+-keep class com.suixing.carctrl.gl.** { *; }
+-keep class com.suixing.carctrl.cloud.** { *; }
 
 # ---- 3. 按字符串反射定位的钥匙工具类（类名、方法名、构造器都要在）----
 # 以下包名是原生库 RegisterNatives 与静态 JNI 符号里写死的前缀，
 # 类名或方法名一旦被 R8 改动，运行时会 NoSuchMethodError / UnsatisfiedLinkError。
--keep class com.changan.carctrl.keytls.nativebridge.** { *; }
+-keep class com.suixing.carctrl.keytls.nativebridge.** { *; }
 -keep class com.gieseckedeverient.** { *; }
 -keep class com.com.forpro.** { *; }
 -keep class io.github.aw1y2z.** { *; }

@@ -25,8 +25,15 @@ cd android
 gradle --offline :app:assembleDebug
 ```
 
+## 包名与版本
+
+- 包名 `com.suixing.carctrl`，`namespace` 与 `applicationId` 同步；JNI 符号已改为 `Java_com_suixing_carctrl_gl_SxGlView_*`，`libsxgl.so` 加载与车图渲染已在模拟器验证通过。
+- 版本 `1.0`（versionCode 1），此后由本工程独立编号，与主线 5.3.x 无关联。
+- 应用内更新已关闭（`SxUpdater.LINK_READY = false`）：主线仓库的更新清单会把 5.3.5 当新版覆盖本包，接上本工程自己的更新源前不启用。
+
 ## 待定项
 
-- 包名：当前仍为 `com.changan.carctrl`，与主线同包名，同机安装会互相覆盖；换名需同步 JNI 符号。
-- 版本号：暂沿用 5.3.5 / 326，独立编号待定。
+- 更新源：需为独立版本线准备自己的清单与发布渠道。
 - `android/local.properties` 的 `sdk.dir` 指向主线的本地 SDK 目录，换机需重新指向。
+- 云端钥匙与设备标识：包名变化后云端绑定、签名校验需真机复核。
+

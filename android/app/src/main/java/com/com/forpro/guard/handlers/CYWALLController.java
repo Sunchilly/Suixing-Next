@@ -6,7 +6,7 @@ import android.content.ContextWrapper;
  * 本类是我们自己实现的 SxKey JNI 门面：类名/方法签名与钥匙引擎库的
  * RegisterNatives 表严格一致，因此不再需要外部 dex。
  *
- * 所有应用侧调用统一经 com.changan.carctrl.engine.sxkey.SxKey 转发；
+ * 所有应用侧调用统一经 com.suixing.carctrl.engine.sxkey.SxKey 转发；
  * SxKey 会在 native 库不可用时自动切到纯 Java 实现。
  */
 public final class CYWALLController {

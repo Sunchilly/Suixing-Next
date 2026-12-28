@@ -529,7 +529,7 @@ void drawFallback() {
 extern "C" {
 
 JNIEXPORT void JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeSetWindow(JNIEnv* env, jclass, jobject surface) {
+Java_com_suixing_carctrl_gl_SxGlView_nativeSetWindow(JNIEnv* env, jclass, jobject surface) {
     std::lock_guard<std::mutex> lk(g_lock);
     // 先拆掉旧 surface：SurfaceView 切页/锁屏会销毁窗口，继续往旧窗口画就是 SIGSEGV
     if (g_display != EGL_NO_DISPLAY && g_surface != EGL_NO_SURFACE) {
@@ -547,13 +547,13 @@ Java_com_changan_carctrl_gl_SxGlView_nativeSetWindow(JNIEnv* env, jclass, jobjec
 }
 
 JNIEXPORT void JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeSetAssetManager(JNIEnv* env, jclass, jobject am) {
+Java_com_suixing_carctrl_gl_SxGlView_nativeSetAssetManager(JNIEnv* env, jclass, jobject am) {
     AAssetManager* mgr = AAssetManager_fromJava(env, am);
     sxgltf::setAssetManager(mgr);
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeLoadModel(JNIEnv* env, jclass, jstring path) {
+Java_com_suixing_carctrl_gl_SxGlView_nativeLoadModel(JNIEnv* env, jclass, jstring path) {
     const char* p = path ? env->GetStringUTFChars(path, nullptr) : nullptr;
     if (!p) return env->NewStringUTF("模型路径为空");
     std::lock_guard<std::mutex> lk(g_lock);
@@ -585,19 +585,19 @@ Java_com_changan_carctrl_gl_SxGlView_nativeLoadModel(JNIEnv* env, jclass, jstrin
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeModelReady(JNIEnv*, jclass) {
+Java_com_suixing_carctrl_gl_SxGlView_nativeModelReady(JNIEnv*, jclass) {
     return g_modelLoaded ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeResize(JNIEnv*, jclass, jint w, jint h) {
+Java_com_suixing_carctrl_gl_SxGlView_nativeResize(JNIEnv*, jclass, jint w, jint h) {
     std::lock_guard<std::mutex> lk(g_lock);
     g_width = w > 0 ? w : 1;
     g_height = h > 0 ? h : 1;
 }
 
 JNIEXPORT void JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeRender(JNIEnv*, jclass, jfloat dtSeconds) {
+Java_com_suixing_carctrl_gl_SxGlView_nativeRender(JNIEnv*, jclass, jfloat dtSeconds) {
     std::lock_guard<std::mutex> lk(g_lock);
     if (!g_window) return;
     if (!ensureEgl() || !ensureProgram()) return;
@@ -774,14 +774,14 @@ Java_com_changan_carctrl_gl_SxGlView_nativeRender(JNIEnv*, jclass, jfloat dtSeco
 }
 
 JNIEXPORT void JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeSetOpen(JNIEnv*, jclass, jint mask) {
+Java_com_suixing_carctrl_gl_SxGlView_nativeSetOpen(JNIEnv*, jclass, jint mask) {
     std::lock_guard<std::mutex> lk(g_lock);
     g_openMask = mask;
 }
 
 // 后视镜折合：true=收起（车辆已上锁），false=展开
 JNIEXPORT void JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeSetMirrorFold(JNIEnv*, jclass, jboolean folded) {
+Java_com_suixing_carctrl_gl_SxGlView_nativeSetMirrorFold(JNIEnv*, jclass, jboolean folded) {
     std::lock_guard<std::mutex> lk(g_lock);
     g_mirrorTarget = (folded == JNI_TRUE) ? 1.f : 0.f;
 }
@@ -789,13 +789,13 @@ Java_com_changan_carctrl_gl_SxGlView_nativeSetMirrorFold(JNIEnv*, jclass, jboole
 // 车灯：true=点亮（大灯/日行灯/尾灯/灯罩一起发光），false=熄灭；
 // 闪灯由 Kotlin 侧定时器来回切，这里只认开关，过渡曲线在渲染循环里做
 JNIEXPORT void JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeSetLamp(JNIEnv*, jclass, jboolean on) {
+Java_com_suixing_carctrl_gl_SxGlView_nativeSetLamp(JNIEnv*, jclass, jboolean on) {
     std::lock_guard<std::mutex> lk(g_lock);
     g_lampTarget = (on == JNI_TRUE) ? 1.f : 0.f;
 }
 
 JNIEXPORT void JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeSetPaint(JNIEnv*, jclass, jfloat r, jfloat g, jfloat b,
+Java_com_suixing_carctrl_gl_SxGlView_nativeSetPaint(JNIEnv*, jclass, jfloat r, jfloat g, jfloat b,
                                                     jboolean on) {
     std::lock_guard<std::mutex> lk(g_lock);
     g_paint[0] = r; g_paint[1] = g; g_paint[2] = b;
@@ -806,7 +806,7 @@ Java_com_changan_carctrl_gl_SxGlView_nativeSetPaint(JNIEnv*, jclass, jfloat r, j
 // 车牌纹理：Kotlin 端画好 Bitmap 转成 ARGB 像素数组传进来，
 // 真正的 GL 上传放到渲染线程里做（UI 线程没有 current context，直接 glTexImage2D 会崩）
 JNIEXPORT void JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeSetPlatePixels(JNIEnv* env, jclass, jintArray arr,
+Java_com_suixing_carctrl_gl_SxGlView_nativeSetPlatePixels(JNIEnv* env, jclass, jintArray arr,
                                                           jint w, jint h) {
     std::lock_guard<std::mutex> lk(g_lock);
     if (!arr || w <= 0 || h <= 0) {
@@ -826,7 +826,7 @@ Java_com_changan_carctrl_gl_SxGlView_nativeSetPlatePixels(JNIEnv* env, jclass, j
 }
 
 JNIEXPORT void JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeSetBackground(JNIEnv*, jclass,
+Java_com_suixing_carctrl_gl_SxGlView_nativeSetBackground(JNIEnv*, jclass,
                                                          jfloat cr, jfloat cg, jfloat cb,
                                                          jfloat er, jfloat eg, jfloat eb,
                                                          jfloat shadow) {
@@ -837,7 +837,7 @@ Java_com_changan_carctrl_gl_SxGlView_nativeSetBackground(JNIEnv*, jclass,
 }
 
 JNIEXPORT void JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeTouch(JNIEnv*, jclass, jfloat dx, jfloat dy) {
+Java_com_suixing_carctrl_gl_SxGlView_nativeTouch(JNIEnv*, jclass, jfloat dx, jfloat dy) {
     g_yaw -= dx * 0.012f;   // 跟手：手指往右滑，车跟着往右转（原来方向是反的）
     // 只给车头半圈，别转到看到车尾（尾门与牌照位接缝会穿模）
     if (g_yaw < kYawMin) g_yaw = kYawMin;
@@ -848,7 +848,7 @@ Java_com_changan_carctrl_gl_SxGlView_nativeTouch(JNIEnv*, jclass, jfloat dx, jfl
 }
 
 JNIEXPORT void JNICALL
-Java_com_changan_carctrl_gl_SxGlView_nativeRelease(JNIEnv*, jclass) {
+Java_com_suixing_carctrl_gl_SxGlView_nativeRelease(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lk(g_lock);
     sxgltf::release(g_model);
     g_modelLoaded = false;
