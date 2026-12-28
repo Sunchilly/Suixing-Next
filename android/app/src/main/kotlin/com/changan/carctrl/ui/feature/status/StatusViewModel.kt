@@ -45,10 +45,18 @@ class StatusViewModel : ViewModel() {
         }
         loop = viewModelScope.launch {
             var wake = initialWake
+            var syncTries = 0
             while (true) {
                 _state.value = _state.value.copy(loading = true)
                 load(app, wake)
                 wake = false
+                // 首次登录后车辆列表/cloud 令牌有短暂同步窗口：2 秒短重试，不把技术错误晾给用户
+                if (_state.value.snap?.syncing == true && syncTries < 6) {
+                    syncTries += 1
+                    delay(2_000L)
+                    continue
+                }
+                syncTries = 0
                 delay(intervalMs)
             }
         }

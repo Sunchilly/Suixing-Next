@@ -229,7 +229,10 @@ fun StatusPage(onOpenLogin: () -> Unit = {}) {
                 SxRefreshButton(loading) { vm.refresh(ctx) }
             }
             Spacer(Modifier.height(6.dp))
-            if (s?.error != null) {
+            if (s?.syncing == true) {
+                Text("正在同步车辆信息…", fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (s?.error != null) {
                 Text(s.error, fontSize = 13.sp, color = SxTokens.statusAccent)
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = onOpenLogin) { Text("登录") }
@@ -429,7 +432,10 @@ fun StatusPage(onOpenLogin: () -> Unit = {}) {
         SxCard {
             SxSectionTitle("车况速览")
             Spacer(Modifier.height(10.dp))
-            if (s?.error != null) {
+            if (s?.syncing == true) {
+                Text("正在同步车辆信息…", fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (s?.error != null) {
                 Text(s.error, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else if (s != null) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

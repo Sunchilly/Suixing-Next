@@ -127,6 +127,24 @@ public class ApiBridge {
         return sp.getString("token", "");
     }
     private String carId() { return sp.getString("carId", ""); }
+
+    /**
+     * 补齐 carId：刚登录时新令牌在云端偶有短暂同步窗口，按短退避重试车辆列表，
+     * 有总预算兜底，避免网络慢时把一次请求拖成多次长超时。
+     */
+    private boolean ensureCarId(int attempts, long budgetMs) {
+        long deadline = System.currentTimeMillis() + budgetMs;
+        for (int i = 0; i < attempts && System.currentTimeMillis() < deadline; i++) {
+            if (!carId().isEmpty()) return true;
+            if (token().isEmpty()) return false;
+            try { cars(); } catch (Exception e) { SxLog.w(TAG, "ensureCarId try=" + (i + 1), e); }
+            if (!carId().isEmpty()) return true;
+            if (i + 1 < attempts) {
+                try { Thread.sleep(400L * (i + 1)); } catch (InterruptedException ignore) { Thread.currentThread().interrupt(); }
+            }
+        }
+        return !carId().isEmpty();
+    }
     /** 控车码：兼容旧 carctrl/pinCode 与 Compose 页 sx_native_ui/pin 两处落盘 */
     private String pin() {
         String p = sp.getString("pinCode", "").trim();
@@ -711,18 +729,23 @@ public class ApiBridge {
             return out;
         }
 
-        // 车辆列表：carId / VIN / funCode 全靠它落盘，进主页就能看车、控车、申请钥匙
-        try {
-            JSONObject cs = cars();
-            out.put("cars", cs.opt("data"));
-            out.put("carId", sp.getString("carId", ""));
-            out.put("vin", sp.getString("vin", ""));
-        } catch (Exception e) {
-            out.put("carsError", String.valueOf(e.getMessage()));
-            SxLog.w(TAG, "登录后补拉车辆列表失败", e);
+        // 车辆列表：carId / VIN / funCode 全靠它落盘，进主页就能看车、控车、申请钥匙。
+        // 首次登录云端令牌生效有短暂延迟，按预算补拉几次，不能让用户进主页就看到「未获取到车辆 carId」。
+        boolean hasCar = ensureCarId(3, 8000L);
+        out.put("carId", sp.getString("carId", ""));
+        out.put("vin", sp.getString("vin", ""));
+        String carsRaw = sp.getString("cars", "");
+        if (!carsRaw.isEmpty()) {
+            try { out.put("cars", new JSONObject(carsRaw).opt("data")); }
+            catch (Exception ignore) { SxLog.quiet(TAG, ignore); }
+        }
+        // 首次登录强制唤醒并预拉一次车况：进主页直接是最新数据，而不是旧缓存或报错
+        if (hasCar) {
+            try { status(new JSONObject().put("wake", true)); }
+            catch (Exception e) { SxLog.w(TAG, "登录后强制刷新车况失败", e); }
         }
         out.put("msg", "已登录");
-        SxLog.i(TAG, "loginAll => 主通道通过");
+        SxLog.i(TAG, "loginAll => 主通道通过 hasCar=" + hasCar);
         try { out.put("device", deviceSync()); } catch (Exception ignore) { SxLog.quiet(TAG, ignore); }
         return out;
     }
@@ -763,7 +786,9 @@ public class ApiBridge {
     private JSONObject openApiStatus() throws Exception {
         JSONObject o = new JSONObject();
         String cid = carId();
-        if (cid.isEmpty()) return o.put("ok", false).put("error", "缺少 carId");
+        if (cid.isEmpty() && !ensureCarId(2, 5000L)) return o.put("ok", false).put("pendingCarId", true)
+                .put("error", "正在同步车辆信息，请稍候");
+        cid = carId();
         try {
             JSONObject r = new com.changan.carctrl.cloud.OpenApi(ctx).statusNormalized(cid);
             o.put("ok", r.optInt("code", -1) == 0);
@@ -784,7 +809,9 @@ public class ApiBridge {
         String[] c = com.changan.carctrl.cloud.OpenApi.cmdOf(cmd);
         if (c == null) return o.put("ok", false).put("error", "未知指令：" + cmd);
         String cid = carId();
-        if (cid.isEmpty()) return o.put("ok", false).put("error", "缺少 carId");
+        if (cid.isEmpty() && !ensureCarId(2, 5000L)) return o.put("ok", false).put("pendingCarId", true)
+                .put("error", "正在同步车辆信息，请稍候");
+        cid = carId();
         try {
             JSONObject r = new com.changan.carctrl.cloud.OpenApi(ctx).control(cid, c[0], c[1], null);
             o.put("cmd", cmd).put("carId", cid).put("resp", r);
@@ -885,11 +912,12 @@ public class ApiBridge {
     private JSONObject status(JSONObject p) throws Exception {
         String cid = p.optString("carId", "");
         if (!cid.isEmpty()) { sp.edit().putString("carId", cid).apply(); }
-        // 本地没有 carId（例如登录只落了 token）时，先用当前 token 拉一次车辆列表补全，避免误报未登录
-        if (carId().isEmpty() && !token().isEmpty()) {
-            try { cars(); } catch (Exception e) { SxLog.w(TAG, "status 补拉车辆列表失败", e); }
+        // 本地没有 carId（例如刚登录、令牌尚未在云端生效）时补拉车辆列表；
+        // 仍未拿到也只回「同步中」而非技术报错，界面会自动重试，不让用户看到 carId 字样
+        if (!ensureCarId(3, 8000L)) {
+            return new JSONObject().put("ok", false).put("pendingCarId", true)
+                    .put("error", "正在同步车辆信息，请稍候");
         }
-        if (carId().isEmpty()) throw new Exception("未获取到车辆 carId，请重新登录");
         // 手动刷新 / 指令成功后主动唤醒休眠 T-BOX，给车机一个上报窗口再读，
         // 避免一直读到几小时前的旧快照；自动 60 秒轮询不带 wake，不额外耗电。
         if (p.optBoolean("wake", false)) {
@@ -1280,7 +1308,7 @@ public class ApiBridge {
 
     /** 行驶记录（GET，必须带 startDate；按天汇总里程） */
     private JSONObject driving(JSONObject p) throws Exception {
-        if (carId().isEmpty()) throw new Exception("未获取到车辆 carId，请重新登录");
+        if (!ensureCarId(2, 5000L)) throw new Exception("车辆信息同步中，请稍候");
         String sd = p.optString("startDate", "");
         String ed = p.optString("endDate", sd);
         String q = "/app2/api/driving?carId=" + enc(carId()) + "&token=TOKEN&startDate=" + enc(sd) + "&endDate=" + enc(ed);
@@ -1313,7 +1341,7 @@ public class ApiBridge {
      * 传 id 时请求逐点轨迹 historyTrackDetail（部分车型返回 code 7 未开放，此时 points 为空由前端画起终点示意）。
      */
     private JSONObject trajectory(JSONObject p) throws Exception {
-        if (carId().isEmpty()) throw new Exception("未获取到车辆 carId，请重新登录");
+        if (!ensureCarId(2, 5000L)) throw new Exception("车辆信息同步中，请稍候");
         String tok = token(), cid = carId();
         String id = p.optString("id", "");
         if (!id.isEmpty()) {
@@ -1431,7 +1459,7 @@ public class ApiBridge {
 
     /** 远程拍照相册（车外 360 全景 + 车内拍照） */
     private JSONObject photos(JSONObject p) throws Exception {
-        if (carId().isEmpty()) throw new Exception("未获取到车辆 carId，请重新登录");
+        if (!ensureCarId(2, 5000L)) throw new Exception("车辆信息同步中，请稍候");
         int pi = p.optInt("pageIndex", 0), ps = p.optInt("pageSize", 40);
         String q = "/appserver/api/file/getMediaFilesByUserIdAndCarId?pageIndex=" + pi + "&pageSize=" + ps +
             "&carId=" + enc(carId()) + "&token=TOKEN";
@@ -1464,7 +1492,8 @@ public class ApiBridge {
     private JSONObject maintInfo(JSONObject p) throws Exception {
         if (token().isEmpty()) throw new Exception("请先登录");
         String cid = p.optString("carId", carId());
-        if (cid.isEmpty()) throw new Exception("未获取到车辆 carId，请重新登录");
+        if (cid.isEmpty() && !ensureCarId(2, 5000L)) throw new Exception("车辆信息同步中，请稍候");
+        if (cid.isEmpty()) cid = carId();
         String tok = enc(token());
         String[][] h = new String[][]{
             {"X-VCS-User-Token", token()},

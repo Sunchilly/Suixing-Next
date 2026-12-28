@@ -173,6 +173,8 @@ fun SxApp() {
                 showLogin = false
                 epoch += 1
                 toast(ctx, "已登录")
+                // 首次登录进主页前强制唤醒并预拉一次车况，避免旧缓存或「车辆信息同步中」停留过久
+                scope.launch(Dispatchers.IO) { runCatching { CarApi.status(ctx, true) } }
             }
         )
         return

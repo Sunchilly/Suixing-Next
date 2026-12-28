@@ -18,7 +18,7 @@
 - 远程拍照与相册：拍照段提供「车外拍照（四方位）」「车内拍照」下发；相册段由弹窗改为页内直接浏览，保留 5 页×200 多页聚合、`全部 / 车外 / 车内` 筛选、车外 2×2 方位格与车内日期分组、大图预览与手动刷新
 - 移除拍照段多余「查看远程照片」入口，相册统一从「服务 → 相册」进入；统一控车码兜底（`carctrl/pinCode` 与 `sx_native_ui/pin`），拍照指令 25 秒仍 `Initialized` 时如实返回未执行、超时不再误报「已下发」，异常兜底补 `msg` 字段；新增 `docs/车内拍照排查与后续实现.md` 记录已试方案与后续路径
 ### 产物
-- `dist\Suixing-UNI-V-5.3.1.apk`（arm64-v8a，versionCode 322；39,294,004 字节，本机构建 SHA-256 `064bfcc6a1653892086e885e6b12f03ffaf2fd4202b5d5034f07988cb3951198`；云端 Release 为独立签名构建，size/sha256 以 Actions 回填 `update/update.json` 为准）
+- `dist\Suixing-UNI-V-5.3.1.apk`（arm64-v8a，versionCode 322；size/sha256 以云端 Release 回填 `update/update.json` 为准）
 ### 真机验证
 - 覆盖安装 315→322 全程使用 `adb install -r`，无降级清数据；启动无崩溃，车况 `statusSmart app2 => code=0 carLen=167 ok=true`，多次启动无「未获取到 carId」；车况页显示车机与本机双时间、刷新按钮、可续航 158 km / 油 20% / 总里程 39525 km / 空调设定温度 26°C
 - 四窗留缝快照下显示「车锁 已锁」「车窗 主驾、副驾、左后、右后 开」，与引力域一致；判定等价用例 6/6 通过；手动刷新后 65 秒内仅 1 次自动轮询

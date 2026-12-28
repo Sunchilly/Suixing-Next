@@ -93,7 +93,7 @@ public final class V2KeyProvisioner {
                     + " vin=" + (vin.isEmpty() ? "空" : "有"));
             if (token.isEmpty()) throw new IllegalStateException("未登录，请先登录长安账号");
             if (carId.isEmpty()) carId = refreshCarId(token);
-            if (carId.isEmpty()) throw new IllegalStateException("未获取到 carId");
+            if (carId.isEmpty()) throw new IllegalStateException("车辆信息同步中，请稍候重试");
 
             try {
                 V2KeyMaterial mm = material(ctx);
