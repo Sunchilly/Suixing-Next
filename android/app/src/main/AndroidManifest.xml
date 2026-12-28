@@ -55,11 +55,6 @@
         </receiver>
 
         <service
-            android:name=".engine.sxkey.SxKeyProbeService"
-            android:process=":engine"
-            android:exported="false" />
-
-        <service
             android:name=".ble.NearUnlockService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />

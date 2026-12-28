@@ -92,6 +92,7 @@ public final class V2KeyProvisioner {
                     + " carId=" + (carId.isEmpty() ? "空" : "有")
                     + " vin=" + (vin.isEmpty() ? "空" : "有"));
             if (token.isEmpty()) throw new IllegalStateException("未登录，请先登录长安账号");
+            if (carId.isEmpty()) carId = refreshCarId(token);
             if (carId.isEmpty()) throw new IllegalStateException("未获取到 carId");
 
             try {
@@ -316,8 +317,9 @@ public final class V2KeyProvisioner {
             String protocolType = (!pickPt.isEmpty() && !"0".equals(pickPt)) ? pickPt : ptRaw;
             String recordId = picked.optString("recordId", "");
             boolean owner = picked.optInt("cardType", 0) == 0 || recordId.isEmpty();
+            // 优先账号 token，仅回退旧版 kc_token 兼容历史数据
             String kcTk = carPrefs().getString("kc_token", "");
-            String dlTk = (kcTk == null || kcTk.isEmpty()) ? token : kcTk;
+            String dlTk = (token == null || token.isEmpty()) ? kcTk : token;
             String dlSrc = (dlTk.equals(token)) ? "acct" : "kc";
             // 外层只带 nonce 与 privateKeySign；mac 本就不是 download 的入参（它是响应产出），
             // 第一轮按无 mac 提交，被「mac 为空/错误」拒绝后再用本地已填的车机地址兜底一次。
@@ -756,13 +758,38 @@ public final class V2KeyProvisioner {
 
     // ---------------------------------------------------------------- user
 
+    /** 车辆列表补拉：POST 表单信封，data 兼容数组 / JSON 字符串，取首个 carId 落盘。 */
+    private String refreshCarId(String token) {
+        try {
+            JSONObject r = http("POST", HOST + "/app2/api/user/cars?type=0&token="
+                    + URLEncoder.encode(token, "UTF-8"), "");
+            Object d = r.opt("data");
+            if (d instanceof String) {
+                try { d = new JSONArray((String) d); }
+                catch (Exception e) { SxLog.quiet(TAG, e); }
+            }
+            JSONArray arr = d instanceof JSONArray ? (JSONArray) d
+                    : (d instanceof JSONObject ? ((JSONObject) d).optJSONArray("list") : null);
+            if (arr != null && arr.length() > 0) {
+                JSONObject first = arr.optJSONObject(0);
+                String id = first == null ? "" : firstNonEmpty(first, "carId", "id");
+                if (!id.isEmpty()) {
+                    carPrefs().edit().putString("carId", id).apply();
+                    SxLog.i(TAG, "车辆列表补拉已写入 carId");
+                    return id;
+                }
+            }
+        } catch (Exception e) { SxLog.w(TAG, "车辆列表补拉失败", e); }
+        return "";
+    }
+
     /** userId 优先取本地缓存；否则从车辆列表接口抓取（大小写/嵌套位置自适应）。 */
     private String resolveUserId(String token) {
         String uid = carPrefs().getString("userId", "");
         if (!uid.isEmpty()) return uid;
         try {
-            JSONObject cars = http("GET", HOST + "/app2/api/user/cars?type=0&token="
-                    + URLEncoder.encode(token, "UTF-8"), null);
+            JSONObject cars = http("POST", HOST + "/app2/api/user/cars?type=0&token="
+                    + URLEncoder.encode(token, "UTF-8"), "");
             SxLog.i(TAG, "cars code=" + cars.opt("code") + " status=" + cars.opt("status_code")
                     + " topKeys=" + keySet(cars));
             Object d = cars.opt("data");

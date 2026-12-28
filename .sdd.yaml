@@ -39,9 +39,9 @@ keylink:
 
 # ── 构建与发布（每次版本必做，缺一即视为未完成）──
 release:
-  build_cmd: gradle -p android :app:assembleRelease -x lint -x lintRelease -x lintVitalRelease   （版本号改 android/app/build.gradle.kts）
+  build_cmd: gradle -p android :app:assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease   （版本号改 android/app/build.gradle.kts）
   publish_cmd: pwsh -File tools\publish.ps1 -VerName <x.y.z>
-  checkpoint_cmd: pwsh -File tools\checkpoint.ps1 -Tag v<x.y.z>
+  checkpoint_cmd: pwsh -File tools\checkpoint.ps1 -Message "说明" -Tag v<x.y.z>
   apk_name: dist/Suixing-UNI-V-<x.y.z>.apk
   changelog:
     file: CHANGELOG.md
@@ -95,6 +95,7 @@ security:
     - 第三方组件出处暗示（含旧命名残留）
   network:
     - 生产接口必须 HTTPS，且不得关闭证书校验
+    - 例外：res/xml/sx_network.xml 放行媒体图片 CDN 明文直链；账号、控车与钥匙接口必须 HTTPS，不得以该例外放宽
 
 # ── 测试与自检 ──
 checks:

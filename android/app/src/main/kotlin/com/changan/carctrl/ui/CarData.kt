@@ -5,7 +5,7 @@ import com.changan.carctrl.CarState
 import org.json.JSONObject
 
 /**
- * 车况快照：字段口径与 web/index.html 的 numFirst/pickStr 取值顺序保持一致，
+ * 车况快照：与 `CarState` 判定口径一致，
  * 避免不同页面读出不同数字。
  */
 data class CarSnapshot(
@@ -47,8 +47,8 @@ data class Tire(val pos: String, val label: String, val kpa: Double?, val warn: 
 
 object CarData {
 
-    suspend fun load(ctx: Context): CarSnapshot {
-        val root = CarApi.status(ctx)
+    suspend fun load(ctx: Context, wake: Boolean = false): CarSnapshot {
+        val root = CarApi.status(ctx, wake)
         if (!root.optBoolean("ok", false)) {
             val msg = root.optString("error", "").ifEmpty {
                 if (root.optBoolean("authExpired", false)) "登录已过期，点下方「登录」继续" else "车况获取失败"

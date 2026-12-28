@@ -2,7 +2,7 @@
 
 > 面向二次开发与自建服务端的接口说明：列出随行用到的全部云端路径、请求方式、认证方式与关键字段。
 > **凭证一律不入库**：`appId / appSecret / clientSecret / 用户 token / 钥匙材料` 由本机 `local/keys/appkeys.json` 与运行时登录态提供，本文只写字段名与占位符。
-> 代码对照：Android 侧 `ApiBridge.java`（`dispatch(action, args)` 路由），本地调试服务 `web/server.js`（同名路由，便于 PC 复现同一调用链）。
+> 代码对照：Android 侧 `ApiBridge.java`（`dispatch(action, args)` 路由），Kotlin 页面薄封装 `ui/CarApi.kt`。
 
 ---
 
@@ -53,8 +53,10 @@ body: mobile=<手机号>&vercode=<验证码>
 resp: { code:0, data:{ access_token, refresh_token, expires_in:7200, ... } }
 ```
 
-### 2.3 登录（扫码）
+### 2.3 登录（扫码，预留分支）
 扫码登录走开放平台授权码换 token 的同一套 OAuth2 流程，回调后拿 `code` 换 `access_token`（客户端已内置，凭据可自带 `appKey` 覆盖）。
+
+> 当前 Android 客户端没有 `qr_token` / `qr_secret` 的写入点，且账号登录 `login()` 会主动清空这两项，因此该扫码/开放平台分支为历史预留、实际不可达；当前实际生效云端通道仅账号网关，蓝牙为近场通道，开放平台控车映射仅 4 条。
 
 ### 2.4 刷新 token
 ```
@@ -289,6 +291,6 @@ sign      = SHA256(
 | `maintInfo` | 7 |
 | `trajectory` | 8 |
 | `photos` | 9 |
-| `bleAuthList` / `bleOwnerKey` | 10 |
 
+> 第 10 节的 OSTSP 授权项与车主钥匙接口由云端钥匙签发链路间接触发，`dispatch` 中无对应直连动作。
 > 所有调用都带硬超时（建链 36 s、指令 25 s），并把超时呈现为「可能已下发」而不是无限等待。

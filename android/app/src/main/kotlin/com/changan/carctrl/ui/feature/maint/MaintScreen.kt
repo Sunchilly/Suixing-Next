@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun MaintPage() {
+internal fun MaintContent() {
     val ctx = LocalContext.current
     val vm = remember {
         androidx.lifecycle.ViewModelProvider(ctx as androidx.activity.ComponentActivity)

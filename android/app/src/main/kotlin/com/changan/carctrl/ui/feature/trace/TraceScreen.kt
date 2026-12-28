@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun TracePage() {
+internal fun TraceContent() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val days = remember { listOf("今天", "昨天", "近 7 天", "全部") }

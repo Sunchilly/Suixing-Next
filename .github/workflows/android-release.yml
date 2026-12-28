@@ -2,7 +2,7 @@ name: Android Release
 
 # 用仓库维护者本人的签名证书构建，证书只存在 GitHub Secrets 里：
 #   KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD / APPKEYS_JSON
-# 触发方式：打 tag（v5.2.7 形式）自动构建并发布；或在 Actions 页面手动 Run workflow。
+# 触发方式：tag push 仅编译并上传 Actions 产物；建 Release 与回填 update.json 需在 Actions 页面手动运行工作流并填 tag。
 
 on:
   push:

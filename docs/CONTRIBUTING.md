@@ -2,19 +2,19 @@
 
 ## 单一真源原则
 
-- **界面**：Kotlin + Jetpack Compose，全部在 `android/app/src/main/kotlin/com/changan/carctrl/ui/`。新增页面加在 `Pages.kt` 的页面表里，不新建 Activity。
+- **界面**：Kotlin + Jetpack Compose，全部在 `android/app/src/main/kotlin/com/changan/carctrl/ui/`。新增页面加在 `ui/feature/*/` 下，公共组件与令牌集中在 `ui/SxTheme.kt`，不新建 Activity。
 - **设计令牌**：颜色、圆角、间距统一从 `SxTokens` 取，禁止在组件里写死色值，见 [设计规范.md](设计规范.md)。
 - **3D 渲染**：C++ 内核在 `android/app/src/main/cpp/`（`sx_gl.cpp` 绘制、`sx_gltf.cpp` 模型解析），Kotlin 侧只通过 `SxGlView` 下发状态，不直接碰 GL。
 - **数据层**：`ui/CarData.kt` 是车况字段的唯一聚合点，所有页面读同一个 `CarState`，不要在页面里各自解析 JSON。
-- **原生依赖**：最小 SDK、签名密钥、原生伴生库与钥匙许可文件放在 `local/`（整个目录已 gitignore，不入库不上传）。
+- **原生依赖**：最小 SDK、签名密钥、应用凭证、原生伴生库与钥匙许可文件放在 `local/`。`.gitignore` 默认忽略 `local/*`，仅白名单放行 `local/native/**` 的 5 个原生件（已入库）；签名密钥、凭证与 SDK 仍不入库不上传。
 - **调试脚本、截图与临时产物**：留在 `scratch/`、`research/` 或工作区之外，不入库。
 
 ## 分支策略
 
-- `main`：始终对应当前可安装、已签名验证的稳定版本（当前 v5.3.0）。
+- `main`：始终对应当前可安装、已签名验证的稳定版本（当前 v5.3.1）。
 - `feature/native-ui`：Compose + C++ GL 重构线，已合入发布，后续大改版继续在此演进。
 - `feat/*`：功能开发；`fix/*`：缺陷修复；`refactor/*`：整理重构。
-- 仅在真机验证通过的提交打标签，如 `git tag v5.3.0`；tag 会触发 GitHub Actions 自动出包与发布。
+- 仅在真机验证通过的提交打标签，如 `git tag v5.3.1`；tag push 只触发 GitHub Actions 编译、改名并上传 Actions 产物，不会建 Release 或回填 `update/update.json`，正式发布需手动 Run workflow 并填 `tag`。
 
 ## 提交信息（Conventional Commits）
 
@@ -36,10 +36,10 @@ docs: document cloud API paths and auth
 ## 发布前检查
 
 1. `pwsh -File tools\sdd-check.ps1`：版本号、CHANGELOG 条目、文档索引一致性
-2. 构建并签名：`gradle -p android :app:assembleRelease`
+2. 构建并签名（与 CI 排除项一致）：`gradle -p android :app:assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease`
 3. `git status` 干净；`git diff --cached` 无凭证、无签名文件、无大二进制
 4. 真机覆盖安装（只 `adb install -r`，禁止降级）并过一遍 [BUILD.md](BUILD.md) 的验收清单
-5. `pwsh -File tools\publish.ps1 -VerName x.y.z -VerCode N` 归档、打 tag、推送
+5. `pwsh -File tools\publish.ps1 -VerName x.y.z -VerCode N`：校验 CHANGELOG 与 `dist\` 产物后提交、覆盖同名 tag 并推送（`-VerCode` 为兼容保留参数）；随后在 Actions 手动 Run workflow 并填 `tag` 建 Release、回填 `update/update.json`
 
 ## 文档同步
 

@@ -25,11 +25,24 @@ public final class CarState {
 
     /**
      * 锁状态：true=已上锁，false=未落锁。
-     * 唯一实现：优先 lockedStatus/lockStatus/doorLockStatus/centralLockStatus 的语义值，
-     * 字段缺失才回退四门标志（任一为开即未落锁，全闭才认为已锁）。
+     * 唯一实现：与引力域（官方 App）口径一致——以 driverDoorLock 等四门门锁标志为主判据
+     * （DoorLockState.LOCKED=0，UNLOCKED=1），任一门为 1 即未落锁，全为 0 才是已落锁；
+     * 四门标志缺失时才回退 lockedStatus/lockStatus/doorLockStatus/centralLockStatus 语义值。
+     *
+     * 实测口径（2026-12-28）：下发 WindowSlit（车窗留缝）后车端把 lockedStatus 置为 open，
+     * 但四门门锁仍全为 0，引力域显示已锁、不提示解锁；lockedStatus 在接口手册中归入「开合件」，
+     * 不能覆盖四门门锁标志，否则留缝会被误报成整车解锁并让自动上锁误补发闭锁。
      */
     public static boolean locked(JSONObject car) {
         if (car == null || car.length() == 0) return false;
+        double[] doors = {num(car, "driverDoorLock"), num(car, "passengerDoorLock"),
+                num(car, "leftRearDoorLock"), num(car, "rightRearDoorLock")};
+        boolean has = false, anyOpen = false;
+        for (double d : doors) {
+            if (d >= 0) has = true;
+            if (d > 0.5) anyOpen = true;
+        }
+        if (has) return !anyOpen;
         String ls = str(car, "lockedStatus", "lockStatus", "doorLockStatus", "centralLockStatus");
         if (!ls.isEmpty()) {
             String s = ls.toLowerCase(java.util.Locale.ROOT);
@@ -38,14 +51,7 @@ public final class CarState {
             if ("open".equals(s) || "opened".equals(s) || "unlocked".equals(s)
                     || "0".equals(s) || "false".equals(s) || "off".equals(s) || "no".equals(s)) return false;
         }
-        double[] doors = {num(car, "driverDoorLock"), num(car, "passengerDoorLock"),
-                num(car, "leftRearDoorLock"), num(car, "rightRearDoorLock")};
-        boolean has = false, anyOpen = false;
-        for (double d : doors) {
-            if (d >= 0) has = true;
-            if (d > 0.5) anyOpen = true;
-        }
-        return has && !anyOpen;
+        return false;
     }
 
     public static String str(JSONObject o, String... keys) {
@@ -115,6 +121,10 @@ public final class CarState {
                 + " engineSpeed=" + str(car, "engineSpeed", "engineRPM")
                 + " vehicleSpeed=" + str(car, "vehicleSpeed", "speed")
                 + " lockedStatus=" + str(car, "lockedStatus", "lockStatus", "doorLockStatus")
+                + " doorLocks=" + num(car, "driverDoorLock") + "/" + num(car, "passengerDoorLock")
+                + "/" + num(car, "leftRearDoorLock") + "/" + num(car, "rightRearDoorLock")
+                + " windows=" + num(car, "diverWindow") + "/" + num(car, "passengerWindow")
+                + "/" + num(car, "leftRearWindow") + "/" + num(car, "rightRearWindow")
                 + " checkTime=" + str(car, "checkTime", "deviceTime", "terminalTime");
     }
 }

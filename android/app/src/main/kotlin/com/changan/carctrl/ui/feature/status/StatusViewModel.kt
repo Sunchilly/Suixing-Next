@@ -23,6 +23,8 @@ data class StatusUiState(
     val snap: CarSnapshot? = null,
     val loading: Boolean = true,
     val model: CarModel? = null,
+    /** 本机最近一次成功读取的时刻（HH:mm），与车机上报时间区分开 */
+    val fetchedAt: String = "",
 )
 
 class StatusViewModel : ViewModel() {
@@ -31,37 +33,45 @@ class StatusViewModel : ViewModel() {
     val state: StateFlow<StatusUiState> = _state.asStateFlow()
 
     private var loop: Job? = null
+    private var intervalMs = 60_000L
 
-    /** 进入页面时调用；内部只起一条轮询，重复调用不会叠加。 */
-    fun start(ctx: Context, intervalMs: Long = 60_000L) {
+    /** 进入页面时调用；内部只起一条 60 秒轮询，重复调用不会叠加。 */
+    fun start(ctx: Context, intervalMs: Long = 60_000L, initialWake: Boolean = false) {
         if (loop?.isActive == true) return
+        this.intervalMs = intervalMs
         val app = ctx.applicationContext
         if (_state.value.model == null) {
             _state.value = _state.value.copy(model = CarModels.selected(app))
         }
         loop = viewModelScope.launch {
+            var wake = initialWake
             while (true) {
                 _state.value = _state.value.copy(loading = true)
-                load(app)
+                load(app, wake)
+                wake = false
                 delay(intervalMs)
             }
         }
     }
 
-    /** 下发指令成功后立即拉一次，界面不必自己再调数据源。 */
+    /**
+     * 手动刷新或下发指令成功后立即拉一次并唤醒休眠 T-BOX：重启同一条轮询并重置 60 秒计时，
+     * 保证不会和定时任务叠成两条链，也不会刚刷完立刻又自动刷一次。
+     */
     fun refresh(ctx: Context) {
-        val app = ctx.applicationContext
-        viewModelScope.launch { load(app) }
+        loop?.cancel()
+        start(ctx.applicationContext, intervalMs, true)
     }
 
-    private suspend fun load(ctx: Context) {
-        val r = CarData.load(ctx)
+    private suspend fun load(ctx: Context, wake: Boolean = false) {
+        val r = CarData.load(ctx, wake)
         var m = _state.value.model ?: CarModels.selected(ctx)
         // 车型按 VIN 自动定一次；车牌由云端下发，只做本地缓存
         if (r.vin.isNotEmpty() || r.confCode.isNotEmpty()) {
             m = CarModels.autoPick(ctx, r.vin, r.confCode)
         }
         if (!r.plate.isNullOrEmpty()) SxPrefs.setPlate(ctx, r.plate)
-        _state.value = _state.value.copy(snap = r, loading = false, model = m)
+        val now = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        _state.value = _state.value.copy(snap = r, loading = false, model = m, fetchedAt = now)
     }
 }

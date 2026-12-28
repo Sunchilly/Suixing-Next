@@ -50,8 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.changan.carctrl.ui.feature.status.StatusPage
 import com.changan.carctrl.ui.feature.control.ControlPage
-import com.changan.carctrl.ui.feature.trace.TracePage
-import com.changan.carctrl.ui.feature.maint.MaintPage
+import com.changan.carctrl.ui.feature.service.ServicePage
 import com.changan.carctrl.ui.feature.mine.MinePage
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -70,8 +69,7 @@ data class SxTab(val key: String, val label: String)
 private val tabs = listOf(
     SxTab("status", "车况"),
     SxTab("control", "控车"),
-    SxTab("trace", "轨迹"),
-    SxTab("maint", "维保"),
+    SxTab("service", "服务"),
     SxTab("me", "我的")
 )
 
@@ -205,8 +203,7 @@ fun SxApp() {
                         "control" -> ControlPage(ctrlMode,
                             onSwitchMode = { switchMode(if (ctrlMode == "ble") "cloud" else "ble") },
                             onOpenLogin = { showLogin = true })
-                        "trace" -> TracePage()
-                        "maint" -> MaintPage()
+                        "service" -> ServicePage()
                         else -> MinePage(onOpenLogin = { showLogin = true })
                     }
                 }
@@ -335,7 +332,7 @@ private fun SxBottomBar(current: String, onPick: (String) -> Unit) {
     }
 }
 
-/** 五个页签的线性图标（车 / 方向盘 / 路线 / 螺母 / 人），统一 1.7dp 描边、圆角端点 */
+/** 四个页签的线性图标（车 / 方向盘 / 服务方格 / 人），统一 1.7dp 描边、圆角端点 */
 private fun DrawScope.sxIcon(key: String, color: Color) {
     val w = size.width
     val h = size.height
@@ -365,29 +362,22 @@ private fun DrawScope.sxIcon(key: String, color: Color) {
             drawLine(color, Offset(cx - w * 0.08f, cy + h * 0.06f), Offset(cx - w * 0.28f, cy + h * 0.25f), sw, androidx.compose.ui.graphics.StrokeCap.Round)
             drawLine(color, Offset(cx + w * 0.08f, cy + h * 0.06f), Offset(cx + w * 0.28f, cy + h * 0.25f), sw, androidx.compose.ui.graphics.StrokeCap.Round)
         }
-        "trace" -> {
-            val p = Path().apply {
-                moveTo(w * 0.12f, cy + h * 0.22f)
-                lineTo(w * 0.36f, cy - h * 0.14f)
-                lineTo(w * 0.58f, cy + h * 0.08f)
-                lineTo(w * 0.88f, cy - h * 0.22f)
+        "service" -> {
+            // 2×2 圆角方格：轨迹 / 维保 / 拍照 / 相册四个子功能合一
+            val gap = w * 0.10f
+            val bw = (w * 0.78f - gap) / 2f
+            val bh = (h * 0.72f - gap) / 2f
+            val corner = androidx.compose.ui.geometry.CornerRadius(h * 0.09f)
+            val sz = androidx.compose.ui.geometry.Size(bw, bh)
+            for (row in 0..1) {
+                for (col in 0..1) {
+                    drawRoundRect(
+                        color,
+                        topLeft = Offset(w * 0.11f + col * (bw + gap), h * 0.14f + row * (bh + gap)),
+                        size = sz, cornerRadius = corner, style = st
+                    )
+                }
             }
-            drawPath(p, color, style = st)
-            drawCircle(color, h * 0.075f, Offset(w * 0.12f, cy + h * 0.22f))
-            drawCircle(color, h * 0.075f, Offset(w * 0.88f, cy - h * 0.22f))
-        }
-        "maint" -> {
-            val r = h * 0.31f
-            val p = Path()
-            for (i in 0..5) {
-                val a = Math.toRadians((60.0 * i - 90.0))
-                val x = cx + (r * cos(a)).toFloat()
-                val y = cy + (r * sin(a)).toFloat()
-                if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
-            }
-            p.close()
-            drawPath(p, color, style = st)
-            drawCircle(color, h * 0.10f, Offset(cx, cy), style = st)
         }
         else -> {
             drawCircle(color, h * 0.145f, Offset(cx, cy - h * 0.13f), style = st)

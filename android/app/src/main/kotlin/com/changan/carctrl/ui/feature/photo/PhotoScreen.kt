@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,14 +121,18 @@ internal fun isOutsidePhoto(o: JSONObject): Boolean =
     Regex("_([FDRP])_\\d+").containsMatchIn(o.optString("name", "").uppercase())
 
 @Composable
-internal fun PhotoAlbum(ctx: Context, onClose: () -> Unit) {
+internal fun PhotoContent() {
+    val ctx = LocalContext.current
     var rows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var err by remember { mutableStateOf("") }
     var full by remember { mutableStateOf<JSONObject?>(null) }
     var tab by remember { mutableStateOf(0) }   // 0 全部 / 1 车外 / 2 车内
+    var seq by remember { mutableStateOf(0) }   // 手动刷新计数
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(seq) {
+        loading = true
+        err = ""
         // 多页聚合：车外一次任务出 4 张，只取第一页会让更早的车内拍照被挤出窗口，
         // 看起来永远“车内 0”。这里按页往下翻，累计到 1000 条或翻到不足一页为止。
         val list = mutableListOf<JSONObject>()
@@ -159,97 +164,80 @@ internal fun PhotoAlbum(ctx: Context, onClose: () -> Unit) {
     val inside = rows.filter { !isOutsidePhoto(it) }
     val shown = when (tab) { 0 -> rows; 1 -> outside; else -> inside }
 
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = onClose,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        androidx.compose.material3.Surface(
-            shape = RoundedCornerShape(SxTokens.radiusHero),
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth(0.94f).heightIn(max = 600.dp)
-        ) {
-            Column(Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("远程照片", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "车外 ${outside.size} · 车内 ${inside.size} · 已扫 ${rows.size} 条",
-                            fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SxCard {
+            SxSectionTitle(
+                "远程照片",
+                "车外 ${outside.size} · 车内 ${inside.size} · 已扫 ${rows.size} 条",
+                action = { SxRefreshButton(loading) { seq++ } }
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AlbumTab("全部 ${rows.size}", tab == 0, Modifier.weight(1f)) { tab = 0 }
+                AlbumTab("车外 ${outside.size}", tab == 1, Modifier.weight(1f)) { tab = 1 }
+                AlbumTab("车内 ${inside.size}", tab == 2, Modifier.weight(1f)) { tab = 2 }
+            }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            when {
+                loading -> Text("读取中…", fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                shown.isEmpty() -> Text(
+                    if (tab == 2) {
+                        "还没有车内照片。车内拍照需要车辆通电且信号良好，下发成功后照片会出现在这里。"
+                    } else err.ifEmpty { "还没有车外照片，点「拍照 → 车外拍照」下发一次" },
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                else -> LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // 车外照一次任务 4 张，按任务分组后固定方位排列，不会出现每栏顺序不一样
+                    val blocks = if (tab == 2) {
+                        shown.groupBy { jstr(it, "time").take(10) }.toList().sortedByDescending { it.first }
+                            .map { (day, l) -> day to l.sortedByDescending { jstr(it, "time") } }
+                    } else {
+                        shown.groupBy { jstr(it, "task_id").ifEmpty { jstr(it, "id").take(8) } }
+                            .toList()
+                            .sortedByDescending { it.second.maxOfOrNull { o -> jstr(o, "time") } ?: "" }
+                            .map { (_, l) -> jstr(l.first(), "time").take(10) to l }
                     }
-                    Text(
-                        "关闭", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.clip(RoundedCornerShape(50))
-                            .clickable { onClose() }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AlbumTab("全部 ${rows.size}", tab == 0, Modifier.weight(1f)) { tab = 0 }
-                    AlbumTab("车外 ${outside.size}", tab == 1, Modifier.weight(1f)) { tab = 1 }
-                    AlbumTab("车内 ${inside.size}", tab == 2, Modifier.weight(1f)) { tab = 2 }
-                }
-                Spacer(Modifier.height(12.dp))
-                when {
-                    loading -> Text("读取中…", fontSize = 12.sp)
-                    shown.isEmpty() -> Text(
-                        if (tab == 2) {
-                            "还没有车内照片。车内拍照需要车辆通电且信号良好，下发成功后照片会出现在这里。"
-                        } else err.ifEmpty { "还没有车外照片，点「车外拍照」下发一次" },
-                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    else -> LazyColumn(Modifier.heightIn(max = 480.dp)) {
-                        // 车外照一次任务 4 张，按任务分组后固定方位排列，不会出现每栏顺序不一样
-                        val blocks = if (tab == 2) {
-                            shown.groupBy { jstr(it, "time").take(10) }.toList().sortedByDescending { it.first }
-                                .map { (day, l) -> day to l.sortedByDescending { jstr(it, "time") } }
-                        } else {
-                            shown.groupBy { jstr(it, "task_id").ifEmpty { jstr(it, "id").take(8) } }
-                                .toList()
-                                .sortedByDescending { it.second.maxOfOrNull { o -> jstr(o, "time") } ?: "" }
-                                .map { (_, l) -> jstr(l.first(), "time").take(10) to l }
-                        }
-                        items(blocks, key = { (k, l) -> "b_${k}_${l.firstOrNull()?.optString("id")}" }) { (day, list) ->
-                            Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(bottom = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        if (day.length >= 10) day.substring(5).replace('-', '/') else day,
-                                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold
-                                    )
-                                    Spacer(Modifier.size(8.dp))
-                                    Text(
-                                        "${list.size} 张 · ${jstr(list.first(), "time").drop(11).take(5)}",
-                                        fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (tab == 2) {
-                                    list.chunked(2).forEach { row ->
-                                        Row(
-                                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            row.forEach { o -> PhotoCell(o, Modifier.weight(1f)) { full = it } }
-                                            repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
-                                        }
+                    items(blocks, key = { (k, l) -> k + "_" + (l.firstOrNull()?.optString("id") ?: "") }) { (day, list) ->
+                        SxCard {
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    if (day.length >= 10) day.substring(5).replace('-', '/') else day,
+                                    fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.size(8.dp))
+                                Text(
+                                    "${list.size} 张 · ${jstr(list.first(), "time").drop(11).take(5)}",
+                                    fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (tab == 2) {
+                                list.chunked(2).forEach { row ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        row.forEach { o -> PhotoCell(o, Modifier.weight(1f)) { full = it } }
+                                        repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
                                     }
-                                } else {
-                                    // 固定方位：左上 前视 · 右上 左视 / 左下 右视 · 右下 后视
-                                    val order = listOf("前视", "左视", "右视", "后视")
-                                    val byDir = list.associateBy { photoDir(it) }
-                                    order.chunked(2).forEach { pair ->
-                                        Row(
-                                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            pair.forEach { dir ->
-                                                val o = byDir[dir]
-                                                if (o != null) PhotoCell(o, Modifier.weight(1f)) { full = it }
-                                                else PhotoSlot(Modifier.weight(1f))
-                                            }
+                                }
+                            } else {
+                                // 固定方位：左上 前视 · 右上 左视 / 左下 右视 · 右下 后视
+                                val order = listOf("前视", "左视", "右视", "后视")
+                                val byDir = list.associateBy { photoDir(it) }
+                                order.chunked(2).forEach { pair ->
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        pair.forEach { dir ->
+                                            val o = byDir[dir]
+                                            if (o != null) PhotoCell(o, Modifier.weight(1f)) { full = it }
+                                            else PhotoSlot(Modifier.weight(1f))
                                         }
                                     }
                                 }

@@ -184,7 +184,8 @@ public final class WidgetLogic {
                 refreshAll(ctx, cls, null); // 结果必须立刻重绘，否则卡片停在旧状态
                 final String toast = ok ? ("「" + label + "」已下发") : ("「" + label + "」失败：" + shortMsg);
                 new Handler(Looper.getMainLooper()).post(() -> {
-                    try { Toast.makeText(ctx, toast, Toast.LENGTH_SHORT).show(); } catch (Exception ignore) { SxLog.quiet("WidgetLogic", ignore); }
+                    try { Toast.makeText(ctx, toast, Toast.LENGTH_SHORT).show(); }
+                    catch (Exception ignore) { SxLog.quiet("WidgetLogic", ignore); }
                 });
             } finally {
                 completed.set(true);
@@ -448,17 +449,8 @@ public final class WidgetLogic {
             if (engState != CarState.ENGINE_UNKNOWN) {
                 ed.putBoolean("mini_engine_on", engState == CarState.ENGINE_ON);
             }
-            String lockStr = firstStr(car, "lockedStatus", "lockStatus", "doorLockStatus", "centralLockStatus");
-            if (!lockStr.isEmpty()) {
-                String ls = lockStr.toLowerCase(Locale.ROOT);
-                if ("closed".equals(ls) || "locked".equals(ls) || "lock".equals(ls)
-                        || "1".equals(ls) || "true".equals(ls) || "on".equals(ls) || "yes".equals(ls)) {
-                    ed.putBoolean("mini_locked", true);
-                } else if ("open".equals(ls) || "opened".equals(ls) || "unlocked".equals(ls)
-                        || "0".equals(ls) || "false".equals(ls) || "off".equals(ls) || "no".equals(ls)) {
-                    ed.putBoolean("mini_locked", false);
-                }
-            }
+            // 锁态判定统一走 CarState：与车况页、近车自动上锁、安全闸保持同一真源
+            ed.putBoolean("mini_locked", CarState.locked(car));
             ed.putString(K_UPDATED, new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date()));
         } catch (Exception e) { SxLog.w(TAG, "saveCarStatus", e); }
         ed.apply();

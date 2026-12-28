@@ -1,8 +1,5 @@
 package com.changan.carctrl.ui
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -206,7 +203,7 @@ fun LoginPage(onClose: () -> Unit, onLoggedIn: () -> Unit) {
                             busy = true
                             val r = call(
                                 "loginAll",
-                                JSONObject().put("phone", phone).put("code", code).put("prefer", "app2")
+                                JSONObject().put("phone", phone).put("code", code)
                             )
                             busy = false
                             if (r.optBoolean("ok")) {
@@ -269,16 +266,6 @@ fun LoginPage(onClose: () -> Unit, onLoggedIn: () -> Unit) {
             com.changan.carctrl.ui.feature.mine.FeedbackDialog(ctx, onClose = { showFeedback = false })
         }
     }
-}
-
-private fun decodeQr(b64: String): Bitmap? = try {
-    if (b64.isEmpty()) null
-    else {
-        val bytes = Base64.decode(b64, Base64.NO_WRAP)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-    }
-} catch (t: Throwable) {
-    null
 }
 
 /** 与设计规范一致的单行输入框：浅底、无描边、内侧圆角 */

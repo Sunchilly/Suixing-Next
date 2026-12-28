@@ -197,7 +197,8 @@ public final class BleBridge {
         DigitalKeyMaterial m = new DigitalKeyRepository(context).get();
         if (m == null) {
             JSONObject e = new JSONObject();
-            try { e.put("ok", false).put("msg", "未安装数字钥匙，请登录并从云端下载").put("log", ""); } catch (Throwable ignored) { SxLog.quiet("BleBridge", ignored); }
+            try { e.put("ok", false).put("msg", "未安装数字钥匙，请登录并从云端下载").put("log", ""); }
+            catch (Throwable ignored) { SxLog.quiet("BleBridge", ignored); }
             return e;
         }
         boolean ok = engine(context).prepare(m);
@@ -494,13 +495,13 @@ public final class BleBridge {
         final StringBuilder log = new StringBuilder();
         try {
             android.content.SharedPreferences sp = context.getSharedPreferences("carctrl", Context.MODE_PRIVATE);
-            // 优先用钥匙通道 token；该通道登录不可用时回落到同一条短信落盘的账号态 token，
+            // 优先用账号态 token；仅当账号态缺失时回退旧版钥匙通道 token 兼容历史数据，
             // 做到「一次验证码登录，车况 / 控车 / 钥匙申请全都能跑」。
-            String token = sp.getString("kc_token", "");
-            String src = "kc";
+            String token = sp.getString("token", "");
+            String src = "account";
             if (token == null || token.isEmpty()) {
-                token = sp.getString("token", "");
-                src = "account";
+                token = sp.getString("kc_token", "");
+                src = "kc";
             }
             if (token == null || token.isEmpty()) {
                 o.put("ok", false).put("needKcLogin", true)

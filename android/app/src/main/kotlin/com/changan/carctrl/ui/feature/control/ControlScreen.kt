@@ -38,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -178,46 +177,6 @@ fun ControlPage(
         }
 
         SxCard {
-            SxSectionTitle("远程拍照")
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CmdButton(Cmd("photograph", "车外拍照"), busy == "photograph", Modifier.weight(1f)) {
-                    busy = "photograph"
-                    scope.launch {
-                        val r = CarApi.controlSoft(ctx, "photograph")
-                        busy = ""
-                        toast(ctx, if (r.optBoolean("ok", false)) "拍照指令已下发，稍后进相册查看"
-                        else "失败：" + jstr(r, "msg", "error"))
-                    }
-                }
-                CmdButton(Cmd("InCarPhoto", "车内拍照"), busy == "InCarPhoto", Modifier.weight(1f)) {
-                    busy = "InCarPhoto"
-                    scope.launch {
-                        val r = CarApi.controlSoft(ctx, "InCarPhoto")
-                        busy = ""
-                        toast(ctx, if (r.optBoolean("ok", false)) jstr(r, "msg").ifEmpty { "车内拍照已下发" }
-                        else "失败：" + jstr(r, "msg", "error"))
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            var albumOpen by remember { mutableStateOf(false) }
-            Row(
-                Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(SxTokens.radiusSmall))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                    .clickable { albumOpen = true }
-                    .padding(horizontal = 14.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("远程照片", Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                Text("车外 / 车内 · 按日期  ›", fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (albumOpen) PhotoAlbum(ctx) { albumOpen = false }
-        }
-
-        SxCard {
             SxSectionTitle("蓝牙数字钥匙", if (ui.bleOn) "已开通" else "未开通")
             Spacer(Modifier.height(10.dp))
             BleStatusBar(onBind = { macPicker = true })
@@ -332,7 +291,7 @@ fun ControlPage(
                             else -> "检查中…"
                         },
                         fontSize = 10.5.sp,
-                        color = if (powerOk == false) Color(0xFFB3121C)
+                        color = if (powerOk == false) SxTokens.danger
                         else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

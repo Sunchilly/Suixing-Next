@@ -6,6 +6,30 @@
 > 每条记录统一四段：改动要点、产物、真机验证、已知边界；只有归档 APK 而无变更留存的版本标注「归档占位」，不臆造内容。
 > 全文件按项目安全红线脱敏：账号与车辆标识、蓝牙 MAC、钥匙材料、应用凭证、控车码、本机路径一律不写入。
 
+## v5.3.1（versionCode 322，车况与控车口径对齐、服务页合并、车内拍照排查）
+### 改动要点
+- 登录单次化与会话收敛：一次验证码只做一次 `stageOne` 账号登录交换，`loginAll` 不再用同一验证码调 `kcLogin`；唯一账号会话主键位为 `token` / `refresh` / `expiresAt`，`kc_*` 仅 `kcLogin` 手动诊断写入且不参与登录判定，`qr_*` 为死分支；401/403 与网络错误分流，接口层回写 `httpCode` 并加刷新令牌互斥，日志脱敏；`ApiBridge.dispatch` 保持 64 个唯一动作
+- 车辆列表与车况取数修复：`/app2/api/user/cars` 主路径改 POST 空 body（仅空 data/失败时按手册用 GET 补试一次），`data` 兼容数组、JSON 字符串与对象嵌套，校验成功码且 401/403 不落盘；`/appserver/api/index/getCarData` 空数据改 GET 重试并二次解析，识别 `X-Content-Encrypted` / `cipherText` 加密占位，不再当有效车况；`statusSmart` 在 carId 空且 token 有效时补拉车辆列表，钥匙签发侧同步补拉，消除「未获取到 carId」与车况不更新
+- 车况手动刷新与计时口径：车况页「能量与续航」标题栏新增「刷新」按钮，`StatusViewModel.refresh` 重启同一条 60 秒轮询并重置计时，避免并发轮询或刚刷完立即自动再刷；`SxSectionTitle` 支持右侧操作位，新增共用 `SxRefreshButton`
+- 双时间口径：时间文案改为「车机 HH:mm · 本机 HH:mm 读取」，`updatedAt` 取云端 `checkTime` / `deviceTime` / `terminalTime`，`fetchedAt` 记录本机成功读取时刻，车辆静置返回旧快照时不再误认为界面卡住
+- 锁态与车况口径对齐引力域：`CarState.locked` 改为四门门锁标志优先（`driverDoorLock` 等 0=锁、1=未锁，任一 >0.5 为未锁），`lockedStatus` 等仅四门缺失时兜底；`WidgetLogic.saveCarStatus` 迷你小组件锁态副本改委托 `CarState.locked`，五处统一单一真源；依据官方 `DoorLockState.LOCKED=0` 与 `web/API.md` 字段表，下发 `WindowSlit` 不再误报整车解锁
+- 主动唤醒与空调设定温度回读：手动刷新与空调下发成功后传 `wake=true`，读 `getCarData` 前先打 `pre-wakeup` 并等待 1.5 秒上报窗口；空调设定温度从 `airConditioningSetTemperature` 回读并同步本机偏好与滑块
+- 服务页合并：底栏由 5 页收敛为 4 页「车况 / 控车 / 服务 / 我的」，轨迹、维保、远程拍照、相册统一并入「服务」页，页内 `SxChip` 四段切换，沿用 `SxCard` + `SxSectionTitle` + `SxTokens` 令牌语言；删掉控车页重复远程拍照卡片与车窗留缝误导提示
+- 远程拍照与相册：拍照段提供「车外拍照（四方位）」「车内拍照」下发；相册段由弹窗改为页内直接浏览，保留 5 页×200 多页聚合、`全部 / 车外 / 车内` 筛选、车外 2×2 方位格与车内日期分组、大图预览与手动刷新
+- 移除拍照段多余「查看远程照片」入口，相册统一从「服务 → 相册」进入；统一控车码兜底（`carctrl/pinCode` 与 `sx_native_ui/pin`），拍照指令 25 秒仍 `Initialized` 时如实返回未执行、超时不再误报「已下发」，异常兜底补 `msg` 字段；新增 `docs/车内拍照排查与后续实现.md` 记录已试方案与后续路径
+### 产物
+- `dist\Suixing-UNI-V-5.3.1.apk`（arm64-v8a，versionCode 322；39,294,004 字节，本机构建 SHA-256 `064bfcc6a1653892086e885e6b12f03ffaf2fd4202b5d5034f07988cb3951198`；云端 Release 为独立签名构建，size/sha256 以 Actions 回填 `update/update.json` 为准）
+### 真机验证
+- 覆盖安装 315→322 全程使用 `adb install -r`，无降级清数据；启动无崩溃，车况 `statusSmart app2 => code=0 carLen=167 ok=true`，多次启动无「未获取到 carId」；车况页显示车机与本机双时间、刷新按钮、可续航 158 km / 油 20% / 总里程 39525 km / 空调设定温度 26°C
+- 四窗留缝快照下显示「车锁 已锁」「车窗 主驾、副驾、左后、右后 开」，与引力域一致；判定等价用例 6/6 通过；手动刷新后 65 秒内仅 1 次自动轮询
+- 服务页四段切换正常，轨迹 2.6 km 与维保数据正常；「车外拍照（四方位）」下发后相册新增四方位 4 张，多页聚合 304 条，缩略图、大图与刷新正常；移除「查看远程照片」卡片后拍照页仅保留下发卡片与两个按钮，截图确认无重叠
+- 车内拍照 `InCarPhoto` 真机核对：12 个指令候选中仅 `InCarPhoto` 被云端识别，funCode `#inCarPhoto=1` / `#outerCarPhoto=1` / `#cloudPhoto=1` 均已开通；带 6 位控车码下发返回 `code=0 指令发送成功`，但 `getControlInfo` 持续 `Initialized`，后续指令返回 `code=999 上一条指令尚未执行完成`；现已改为如实提示，详见 `docs/车内拍照排查与后续实现.md`
+- `dispatch` 64 个唯一动作、Gradle 9.5.0 Release 编译通过
+### 已知边界
+- 车内拍照需车辆真实通电（非仅远程启动）且车内摄像头就绪，当前车辆条件下云端任务未被执行；后续按排查文档抓取官方微应用同条件请求补齐字段
+- 车外/车内共用 `getMediaFilesByUserIdAndCarId`，靠文件名 `_F_/_D_/_R_/_P_` 判车外四方位、无标记算车内；云端同一时刻只处理一条控车任务，连续拍照需等上一条结束
+- 开放平台扫码分支仍为历史预留、当前不可达；加密车况响应仅识别与提示，未内置响应解密器
+
 ## v5.3.0（versionCode 315，正式版：界面重构、车况口径修正、钥匙与连接收口）
 ### 界面
 - 首页 3D 车模改为固定视角，不再自转；车窗玻璃按升降状态分层透光，轮胎纯黑，车牌位置按实车映射

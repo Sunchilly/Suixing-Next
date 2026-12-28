@@ -80,7 +80,15 @@ fun MinePage(onOpenLogin: () -> Unit) {
                         color = if (logged) SxTokens.ok else SxTokens.statusAccent
                     )
                     Text(
-                        if (logged) { val u = jstr(info, "uid"); val p = jstr(info, "phone"); when { u.isNotEmpty() -> "uid：" + u; p.isNotEmpty() -> "账号：" + p; else -> "账号已登录 · 云端未下发 ID" } }
+                        if (logged) {
+                            val u = jstr(info, "uid")
+                            val p = jstr(info, "phone")
+                            when {
+                                u.isNotEmpty() -> "uid：" + u
+                                p.isNotEmpty() -> "账号：" + p
+                                else -> "账号已登录 · 云端未下发 ID"
+                            }
+                        }
                         else "登录后可读取车况、控车与钥匙",
                         fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,7 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** 设计令牌：与 docs/设计与规范.md 一致（卡片 22 / 内层 15 / 主视觉 24 / 小件 12 / 微件 8） */
+/** 设计令牌：与 docs/设计规范.md 一致（卡片 22 / 内层 15 / 主视觉 24 / 小件 12 / 微件 8） */
 object SxTokens {
     val radiusCard = 22.dp
     val radiusInner = 15.dp
@@ -42,6 +43,8 @@ object SxTokens {
     val ok = Color(0xFF1FA855)
     val charge = Color(0xFF17B26A)          // 充电中
     val warn = Color(0xFFE0A100)            // 提醒/风险
+    val danger = Color(0xFFB3121C)          // 告警红
+    val ev = Color(0xFF12B5A6)              // 混动电量青
     val bleAccent = Color(0xFF0FA9C9)       // 蓝牙通道
     val bleAccentSoft = Color(0x1F0FA9C9)
     val idleDot = Color(0xFF9AA3AF)          // 中性灰点：未连接/未就绪
@@ -108,15 +111,51 @@ fun SxCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() ->
 }
 
 @Composable
-fun SxSectionTitle(text: String, trailing: String = "") {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+fun SxSectionTitle(
+    text: String,
+    trailing: String = "",
+    action: (@Composable () -> Unit)? = null
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Text(
             text, fontSize = 10.5.sp, letterSpacing = 1.6.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        if (trailing.isNotEmpty()) {
-            Text(trailing, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (trailing.isNotEmpty()) {
+                Text(trailing, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (action != null) {
+                if (trailing.isNotEmpty()) Spacer(Modifier.size(8.dp))
+                action()
+            }
         }
+    }
+}
+
+/** 卡片标题栏里的小型手动刷新按钮，读取中禁用避免重复请求叠加 */
+@Composable
+fun SxRefreshButton(loading: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(SxTokens.radiusMicro))
+            .background(
+                MaterialTheme.colorScheme.primary.copy(alpha = if (loading) 0.05f else 0.12f)
+            )
+            .clickable(enabled = !loading) { onClick() }
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            if (loading) "刷新中" else "刷新",
+            fontSize = 10.5.sp, fontWeight = FontWeight.Medium,
+            color = if (loading) MaterialTheme.colorScheme.onSurfaceVariant
+            else MaterialTheme.colorScheme.primary
+        )
     }
 }
 

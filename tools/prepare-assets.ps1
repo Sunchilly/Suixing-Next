@@ -25,7 +25,6 @@ $libRename = @{
 }
 
 New-Dir $assets
-New-Dir (Join-Path $assets 'js')
 New-Dir (Join-Path $assets '3D')
 New-Dir $libs
 

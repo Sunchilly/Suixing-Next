@@ -28,7 +28,7 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot'
     -p android :app:assembleRelease --console=plain
 ```
 
-`prepare-assets.ps1` 做四件事：`web/index.html` → `assets/index.html`、`web/js/**` → `assets/js/`、`web/3D/*.glb` → `assets/3D/`、`local/native/libs/**` → `src/main/libs/` 与 `local/native/assets/**` → `assets/`；应用凭证由环境变量 `SX_APPKEYS_JSON` 注入（本地已有文件则保留）。本地与 CI 走同一脚本，避免「本机能出包、云端缺资源」。
+`prepare-assets.ps1` 做四件事：`web/3D/*.glb` → `assets/3D/`（只取 GLB）、`local/native/assets/*` → `assets/` 并按库内置名改名 `.cywall`、`local/native/libs/**` → `src/main/libs/` 并改名为库内置 `.so` 名（跳过 `libc++_shared.so`，由 NDK 提供）、环境变量 `SX_APPKEYS_JSON` → `assets/appkeys.json`（本地已有文件则保留）。本地与 CI 走同一脚本，避免「本机能出包、云端缺资源」。
 
 产物：`android/app/build/outputs/apk/release/app-release.apk`（arm64-v8a）。
 
@@ -41,34 +41,34 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot'
 
 唯一出处是 `android/app/build.gradle.kts` 的 `versionCode` / `versionName`。
 
-- 无大功能变动不升主次版本，只加修订号（5.2.12 → 5.3.0）。
+- 无大功能变动不升主次版本，只加修订号（5.3.0 → 5.3.1）。
 - `versionCode` 必须严格递增，否则覆盖安装会「版本倒退」被系统拒绝。
 - 应用内「我的」页显示的版本号读的就是这里，改完必须重装确认。
 
 ## 4. 发布一条命令
 
 ```powershell
-pwsh -File tools\publish.ps1 -VerName 5.3.0 -VerCode 315
+pwsh -File tools\publish.ps1 -VerName 5.3.1 -VerCode 322
 ```
 
-脚本按顺序做：校验 CHANGELOG 顶部有对应版本条目 → 构建 → 归档 `dist\Suixing-UNI-V-5.3.0.apk` → `git add/commit` → 打 tag `v5.3.0` → 推送 `origin`。
+脚本不构建、不归档 APK，按顺序做：校验 CHANGELOG 顶部有对应版本条目 → 校验 `dist\Suixing-UNI-V-5.3.1.apk` 已存在 → `git add/commit` → `tag -f -a v5.3.1` → 推送 `origin`（tag 允许覆盖同名）；`-VerCode` 为兼容保留参数，不参与脚本逻辑。
 
 发布前必须先在 `CHANGELOG.md` 顶部写好：
 
 ```markdown
-## v5.3.0（versionCode 315，一句话标题）
+## v5.3.1（versionCode 322，一句话标题）
 ```
 
 ### 4.1 云端发布（GitHub Actions）
 
-打 tag 就够，剩下的交给 `.github/workflows/android-release.yml`：
+tag push 只触发编译与产物上传，不会创建 Release、也不会回填 `update/update.json`：
 
 ```powershell
-git tag -a v5.3.0 -m "随行 v5.3.0"
-git push origin v5.3.0
+git tag -a v5.3.1 -m "随行 v5.3.1"
+git push origin v5.3.1
 ```
 
-流水线依次执行：装 SDK 组件（`platforms;android-37.0` / `build-tools;37.0.0` / NDK / CMake）→ 从 Secrets 解码签名证书与口令到 `local/signing/` → `prepare-assets.ps1` → 编译 Release → 归档改名 `Suixing-UNI-V-5.3.0.apk` → 上传 Actions 产物 → 建 Release → 回填 `update/update.json`（`versionCode/sizeBytes/sha256/apkUrl`）并提交回 `main` → 清理签名材料。
+tag push 时 `.github/workflows/android-release.yml` 依次执行：装 SDK 组件（`platforms;android-37.0` / `build-tools;37.0.0` / NDK / CMake）→ 从 Secrets 解码签名证书与口令到 `local/signing/` → `prepare-assets.ps1` → 编译 Release → 归档改名 `Suixing-UNI-V-5.3.1.apk` → 上传 Actions 产物 → 清理签名材料。建 Release 与回填 `update/update.json`（`versionCode/sizeBytes/sha256/apkUrl`）并提交回 `main` 仅 `workflow_dispatch` 且填 `tag` 时执行。
 
 仓库 Secrets 只有四个，都由维护者在本机 `gh secret set` 写入，任何人（包括 fork PR）读不到：
 
@@ -80,7 +80,7 @@ git push origin v5.3.0
 
 只在 tag 与手动 `workflow_dispatch` 触发，不接受 PR 触发；口令通过 `env:` 直接写进 `keystore.properties`，日志里不 echo、产物里不含证书。
 
-手动重跑：Actions → Android Release → Run workflow，填 `version_name` / `version_code` / `tag` 三个输入即可。
+手动重跑（正式发布路径）：Actions → Android Release → Run workflow，填 `version_name` / `version_code` / `tag` 三个输入；只有填了 `tag` 才会建 Release 并回填 `update/update.json`。
 
 ## 5. 规范自检
 
@@ -88,14 +88,14 @@ git push origin v5.3.0
 pwsh -File tools\sdd-check.ps1
 ```
 
-检查项：CHANGELOG 格式、APK 已归档、Java 单行长度棘轮、无遗留 `TODO`、密钥未入库、设计令牌与描边/内联样式上限。
+检查项：Compose 令牌（圆角/颜色硬编码）与 `SxTheme.kt` 的 `SxCard` 分层、CHANGELOG 顶部正则与 `dist\Suixing-UNI-V-<Ver>.apk` 对应、Java 单行 ≤140 / Kotlin 单行 ≤160 的存量棘轮、Java 目录无 `TODO/FIXME`、源码无 WebView 命中、敏感路径（`appkeys.json` / `carctrl.jks` / `assets/appkeys.json`）未被 Git 跟踪。
 
 **所有 `.ps1` 脚本必须用 PowerShell 7（`pwsh`）**，Windows PowerShell 5.1 会因中文编码解析失败。
 
 ## 6. 真机安装与日志
 
 ```powershell
-adb install -r dist\Suixing-UNI-V-5.3.0.apk
+adb install -r dist\Suixing-UNI-V-5.3.1.apk
 adb shell am start -n com.changan.carctrl/.ui.NativeMainActivity
 adb logcat -c; adb logcat | Select-String 'sxgl|sxgltf|sxphoto|CarWidget|CarCtrl'
 ```
@@ -118,6 +118,6 @@ adb logcat -c; adb logcat | Select-String 'sxgl|sxgltf|sxphoto|CarWidget|CarCtrl
 
 ## 8. 本地依赖不入库
 
-`.gitignore` 已忽略整个 `local/`（SDK、签名密钥、`appkeys.json`、原生库、许可文件）与 `dist/`。
+`.gitignore` 默认忽略 `local/*`，但白名单放行 `local/native/**` 的 5 个原生件（2 个 `.sxkey` 许可、3 个 `.so`，含冗余的 `libc++_shared.so`，已入库）；签名密钥、应用凭证、SDK 等其余本地件仍不入 Git。`dist/` 同样忽略。
 
 > 生成的 APK 内含应用凭证，**不可外发**；`assets/appkeys.example.json` 是空模板，可入库。

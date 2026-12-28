@@ -7,6 +7,9 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 极简 HTTP 出口。工程不引第三方网络库，所有请求都从这里走：
@@ -16,14 +19,20 @@ public final class Http {
 
     private Http() {}
 
-    /** 状态码 + 响应正文。非 2xx/3xx 也照常返回正文，由调用方判 code。 */
+    /** 状态码 + 响应正文 + 响应头。非 2xx/3xx 也照常返回正文，由调用方判 code。 */
     public static final class Res {
         public final int code;
         public final String body;
+        public final Map<String, List<String>> headers;
 
         Res(int code, String body) {
+            this(code, body, null);
+        }
+
+        Res(int code, String body, Map<String, List<String>> headers) {
             this.code = code;
             this.body = body;
+            this.headers = headers;
         }
     }
 
@@ -73,7 +82,9 @@ public final class Http {
                     br.close();
                 }
             }
-            return new Res(code, data);
+            Map<String, List<String>> hs = new LinkedHashMap<>();
+            if (conn.getHeaderFields() != null) hs.putAll(conn.getHeaderFields());
+            return new Res(code, data, hs);
         } finally {
             conn.disconnect();
         }

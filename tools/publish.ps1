@@ -1,5 +1,5 @@
 # 发布：校验 CHANGELOG 条目 → 提交 → 打 tag → 推送远端（网络抖动自动重试）
-# 用法：pwsh -File tools\publish.ps1 -VerName 4.9.78 -VerCode 138
+# 用法：pwsh -File tools\publish.ps1 -VerName 4.9.78（-VerCode 为兼容保留参数，脚本不使用）
 param(
     [Parameter(Mandatory = $true)][string]$VerName,
     [string]$VerCode = "",

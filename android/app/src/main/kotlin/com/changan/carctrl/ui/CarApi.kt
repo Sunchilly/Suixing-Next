@@ -19,7 +19,9 @@ object CarApi {
             }
         }
 
-    suspend fun status(ctx: Context): JSONObject = call(ctx, "statusSmart")
+    /** wake=true 仅用于手动刷新与指令成功后：先唤醒休眠 T-BOX 再读车况，自动轮询不唤醒 */
+    suspend fun status(ctx: Context, wake: Boolean = false): JSONObject =
+        call(ctx, "statusSmart", JSONObject().put("wake", wake))
 
     /** 云端下发的可控指令集：只含这台车实际支持的能力，界面按它决定摆不摆按钮 */
     suspend fun capabilities(ctx: Context): JSONObject = call(ctx, "capabilities")
@@ -55,12 +57,12 @@ object CarApi {
     /**
      * 拍照这类「下发即算完成、结果要去相册看」的指令：
      * 云端偶尔要等很久（多次签名请求叠加），UI 不能一直挂着「下发中」，
-     * 到点直接放行，按“可能已下发”提示，由用户在相册/车况里确认。
+     * 到点直接放行；但超时不等于成功，必须如实提示未确认，由用户在相册核实。
      */
     suspend fun controlSoft(ctx: Context, cmd: String, waitMs: Long = 25_000): JSONObject {
         val r = kotlinx.coroutines.withTimeoutOrNull(waitMs) { control(ctx, cmd) }
-        return r ?: JSONObject().put("ok", true).put("timeout", true)
-            .put("msg", "云端响应较慢，指令可能已下发，稍后进相册确认")
+        return r ?: JSONObject().put("ok", false).put("timeout", true)
+            .put("msg", "云端响应超时，未能确认指令已下发，请勿连续重试，稍后进相册核实")
     }
 
     suspend fun photos(ctx: Context, page: Int = 0, size: Int = 40): JSONObject =
@@ -76,7 +78,7 @@ object CarApi {
 
     suspend fun bleProvision(ctx: Context): JSONObject = call(ctx, "bleEnsureKey", JSONObject().put("force", true))
 
-    /** 车机地址只由用户手填绑定，本应用不提供扫描发现。 */
+    /** 车机地址支持用户手填绑定，也可通过自动找车（bleAutoFind）扫描发现后绑定。 */
     suspend fun bleBindMac(ctx: Context, mac: String): JSONObject =
         call(ctx, "bleBindMac", JSONObject().put("mac", mac))
 
@@ -137,7 +139,7 @@ object CarApi {
     suspend fun logout(ctx: Context): JSONObject = call(ctx, "logout")
 }
 
-/** 车型映射：与 web/index.html 的 CAR_MODELS 一一对应（含无可视模型的欧尚 A800） */
+/** 车型映射：车型映射表 `CarModels.all`，与 `web/3D` 目录的 .glb 车型模型对应（含无可视模型的欧尚 A800） */
 data class CarModel(val key: String, val code: String, val file: String?, val name: String, val power: String) {
     val powerLabel: String
         get() = when (power) {

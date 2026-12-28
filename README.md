@@ -1,8 +1,8 @@
 # 随行 · 长安 UNI-V 数字钥匙
 
-> **状态：按需更新。** 当前版本 v5.3.0，仓库可读、可自建；不接 PR，问题走应用内「意见反馈」（免登录，直达 Issues），回复尽力而为。
+> **状态：按需更新。** 当前版本 v5.3.1，仓库可读、可自建；不接 PR，问题走应用内「意见反馈」（免登录，直达 Issues），回复尽力而为。
 
-![version](https://img.shields.io/badge/version-5.3.0-0A84FF)
+![version](https://img.shields.io/badge/version-5.3.1-0A84FF)
 ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84)
 ![license](https://img.shields.io/badge/license-MIT-77818F)
 
@@ -10,11 +10,11 @@
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | **v5.3.0**（versionCode 315） |
+| 当前版本 | **v5.3.1**（versionCode 322） |
 | 应用显示名 | 随行 |
 | 包名 | `com.changan.carctrl`（长期不变 —— 覆盖安装才不丢登录态与本机数字钥匙） |
 | 界面 | Kotlin + Jetpack Compose（无 WebView、无 H5 承载） |
-| 渲染内核 | C++17 / NDK + OpenGL ES 3.0 |
+| 渲染内核 | C++17 / NDK + OpenGL ES 2.0 |
 | 工程形态 | `Suixing-Key` 自包含仓库，不依赖外部目录 |
 | 适用车型 | 长安 UNI-V（2023 款 1.5T 尊贵版实车验证） |
 
@@ -34,15 +34,15 @@
 > 这套组合适合谁：通勤车、家里的两台车、长期停固定地库的车。钥匙留在车内，等于主动让出一道物理防线，请按自己的停车环境权衡；不建议长期停在路边或陌生停车场时使用。
 
 > [!TIP]
-> ## 📍 首次使用：需要填一次「车机蓝牙地址」
+> ## 📍 首次使用：绑定车机蓝牙地址
 >
-> **为什么不做扫描**：车机蓝牙待机时对外广播的是系统随机地址，能扫到、但连不上；真正能连的固定地址不会主动广播出来。所以本应用不提供扫描/搜索入口——扫到的东西对连接没有意义，只会误导。
+> **地址来源**：车机真实地址支持手填或自动找车。车机蓝牙待机时对外广播的是系统随机地址，能扫到、但连不上；因此广播不作为直连地址来源，仅用于发现与确认，直连仍按已确认地址进行。
 >
-> **填写方式**：打开「控车」页 →「车机蓝牙地址」→ 在输入框填车机的真实地址（`XX:XX:XX:XX:XX:XX`），保存即绑定。地址来源是车机屏的「蓝牙设置」页，或随车应用里的车辆蓝牙信息。
+> **两种方式**：打开「控车」页 →「连接」可触发自动找车（扫描附近广播后逐个地址确认车机，命中即绑定并认证）；也可以到「车机蓝牙地址」在输入框填车机的真实地址（`XX:XX:XX:XX:XX:XX`），保存即绑定。手填地址来源是车机屏的「蓝牙设置」页，或随车应用里的车辆蓝牙信息。
 >
-> 1. 地址写在本机，之后**每次直连都用这条地址，不再扫描**；覆盖安装保留，卸载则清除。
+> 1. 地址写在本机，之后**每次直连都用这条已确认地址，不再拿广播当直连目标**；覆盖安装保留，卸载则清除。
 > 2. 直连被拒时会自动做一次**定向唤醒**：按这条地址定向扫描把车机叫醒，命中后立刻重连，而不是无脑重试。
-> 3. 换手机只需重新填一次同一条地址（地址属于车机，不随手机变）。
+> 3. 换手机只需重新自动找车或填一次同一条地址（地址属于车机，不随手机变）。
 > 4. 填错了随时「清除」重填；格式校验在 App 内完成，绑错了不会覆盖正确的那条。
 
 ---
@@ -52,11 +52,11 @@
 | 模块 | 能力 |
 |---|---|
 | **车况** | 续航与油量（升 + 百分比 + 按油箱容量换算满油续航）、里程、胎压俯视四轮、门窗/灯光/引擎/后备箱开合、座舱气候、体检评分、充电状态（混动）、3D 车模实时联动 |
-| **控车** | 车门、车窗、尾门、灯光、鸣笛寻车、空调全协议（自动/制冷/制热/通风 + 18–32 ℃ + 1–8 档风量）、远程拍照；指令 RSA-OAEP 加密下发，按车辆能力码过滤；蓝牙链路带双层硬超时——纯建链路径总上限 **36s**（含定向唤醒、认证；其中单次连接回调 20s、首次尝试 6s、重试 4s），控车指令总上限 **25s** |
+| **控车** | 车门、车窗、尾门、灯光、鸣笛寻车、空调全协议（自动/制冷/制热/通风 + 18–32 ℃ + 1–8 档风量）；指令 RSA-OAEP 加密下发，按车辆能力码过滤；蓝牙链路带双层硬超时——纯建链路径总上限 **36s**（含定向唤醒、认证；其中单次连接回调 20s、首次尝试 6s、重试 4s），控车指令总上限 **25s** |
 | **双通道路由** | 卡片头部一键切换「近场控车（蓝牙直连）/ 远程控车（云端网关）」；近场模式只显示蓝牙支持的 7 条指令，断链按 3s→30s 退避重连 |
 | **数字钥匙** | 云端自助签发 / 认领 / 下载，Keystore AES-GCM 落盘，纯 Java 协议栈；按已填地址直连，不做扫描发现；近车自动解锁 / 离车自动上锁，下发前先读车端锁状态去重 |
 | **3D 车模** | 按车型码自动匹配 10 款 GLB；自研 glTF 解析 + GL 渲染，玻璃随升降变化、车牌按真牌比例贴合、车漆可选、后视镜随锁车折合、拖拽不带动页面滚动 |
-| **远程相册** | 车外 / 车内分段，多页聚合（单次最多 1000 条），按拍摄任务分组、按日期归类；组内 2×2 方位格，缺位显示「未拍」 |
+| **服务** | 底栏四页之一，内含「轨迹 / 维保 / 拍照 / 相册」四段：官方行程与里程油耗汇总、云端体检与保养进度、车外 `photograph` 与车内 `InCarPhoto` 下发、远程照片浏览（车外 / 车内分段，多页聚合单次最多 1000 条，按任务分组、按日期归类，组内 2×2 方位格，缺位显示「未拍」，支持手动刷新与大图预览） |
 | **桌面小组件** | 四套尺寸（车况与车控大卡 / 快捷迷你 / 四键横条 / 空调温度）；标准 AppWidget，任意桌面可加可缩放，点击即下发指令、不跳应用；15 分钟心跳，待机后仍刷新 |
 | **应用内更新** | 读 [`update/update.json`](./update/update.json) 比对版本，下载后校验 SHA-256 再交系统安装器；启动静默检查（六小时节流），「我的 → 关于」可手动检查 |
 
@@ -114,7 +114,7 @@ RSSI 是负数，越接近 0 越强（-65 强于 -88），所以「够近」的�
 | 渲染层 | `kotlin/.../gl/SxGlView.kt` + `cpp/` | GLB 解析、车身漆面、玻璃、车牌贴图、车况联动姿态 |
 | 业务层 | `android/app/src/main/java/` | 云端签名请求、指令下发、BLE 数字钥匙协议栈、小组件广播 |
 
-设计语言只有一套：冷白底 `#F4F6FB`、18–22dp 圆角、1dp `#E4E9F2` 描边、主色 `#0A84FF`、三级文字色 `#12161D / #3A4553 / #77818F`。图标全部手绘线性（Canvas 路径，1.7dp 圆头描边），不用 Unicode 符号充当图标。
+设计语言只有一套：冷白底 `#F4F6FB`、18–22dp 圆角、0.5dp 分隔线、主色 `#0A84FF`、三级文字色 `#12161D / #3A4553 / #77818F`。图标全部手绘线性（Canvas 路径，1.7dp 圆头描边），不用 Unicode 符号充当图标。
 
 ---
 
@@ -132,7 +132,7 @@ RSSI 是负数，越接近 0 越强（-65 强于 -88），所以「够近」的�
 | `update/update.json` | 应用内更新的版本清单（公开可读，发布时按产物回填） | ✅ |
 | `docs/` | 构建、安装、安全、协作规范 | ✅ |
 | `tools/` | 构建发布、资源准备、存档回退、LOGO 生成、规范自检 | ✅ |
-| `.github/workflows/` | 自动构建发布（tag 触发，用维护者证书签名） | ✅ |
+| `.github/workflows/` | 自动构建（tag 触发，用维护者证书签名；建 Release 与回填清单由手动 Run workflow 执行） | ✅ |
 | `dist/` | 本机交付归档（不入库；在线产物在 Releases） | 本地 |
 | `local/` | 开发工具链、签名密钥、应用凭证、原生组件 | 部分 |
 
@@ -145,7 +145,7 @@ RSSI 是负数，越接近 0 越强（-65 强于 -88），所以「够近」的�
 需要 JDK 17、Android SDK（`platforms;android-37` / `build-tools;37.0.0`）、NDK `27.3.13750724`、CMake `3.31.6`，以及签名密匙（`local/signing/carctrl.jks`）与接口凭证（`local/keys/appkeys.json`）：
 
 ```powershell
-pwsh -File tools\prepare-assets.ps1                     # 把 web/ 与 local/native/ 铺到打包目录
+pwsh -File tools\prepare-assets.ps1                     # 同步 web/3D/*.glb、local/native/assets/*（改名 .cywall）、local/native/libs/**（改名 .so，跳过 libc++_shared.so），并注入 SX_APPKEYS_JSON
 $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot'
 gradle -p android :app:assembleRelease
 adb install -r android\app\build\outputs\apk\release\app-release.apk
@@ -153,13 +153,15 @@ adb install -r android\app\build\outputs\apk\release\app-release.apk
 
 签名口令不在源码里：本地放 `local/signing/keystore.properties`（`storeFile / storePassword / keyAlias / keyPassword`），也可以改用环境变量 `SX_STORE_PASSWORD`、`SX_KEY_PASSWORD`、`SX_KEY_ALIAS`、`SX_KEYSTORE`。
 
-发布一条命令走完「校验 CHANGELOG → 归档 APK → 提交 → 打 tag → 推送」：
+发布一条命令走完「校验 CHANGELOG 与已归档 APK → 提交 → 覆盖同名 tag → 推送」：
 
 ```powershell
-pwsh -File tools\publish.ps1 -VerName 5.2.10 -VerCode 158
+pwsh -File tools\publish.ps1 -VerName 5.3.1 -VerCode 322
 ```
 
-也可以交给 GitHub Actions：打 tag（`v5.2.10`）即自动编译、用维护者证书签名、创建 Release、回填 `update/update.json`；证书与口令只存在于仓库 Secrets（`KEYSTORE_BASE64` / `STORE_PASSWORD` / `KEY_PASSWORD` / `APPKEYS_JSON`），构建机用完即销毁，日志与产物都不含密匙。手动触发在 Actions → Android Release → Run workflow。
+`-VerCode` 为兼容保留参数，不参与脚本逻辑；脚本不构建、不归档 APK，只校验 CHANGELOG 顶部条目与 `dist\Suixing-UNI-V-5.3.1.apk` 已存在后提交、覆盖同名 tag 并推送。
+
+GitHub Actions 由 tag push 触发时仅编译、用维护者证书签名、改名并上传 Actions 产物，不会创建 Release、也不会回填 `update/update.json`。建 Release 与回填 `update/update.json` 仅手动触发（Actions → Android Release → Run workflow，填写 `tag`）时执行，这是正式发布路径；证书与口令只存在于仓库 Secrets（`KEYSTORE_BASE64` / `STORE_PASSWORD` / `KEY_PASSWORD` / `APPKEYS_JSON`），构建机用完即销毁，日志与产物都不含密匙。
 
 规范自检（编码规范、单行长度棘轮、密匙未入库、样式令牌、CHANGELOG 格式）：
 
@@ -174,8 +176,8 @@ pwsh -File tools\sdd-check.ps1
 ## 版本与回退
 
 - 版本号只在 `android/app/build.gradle.kts` 改；无大功能变动不升主次版本。
-- **正式版严格连号，绝不跳号**；本地调试版一律在版本号后带一位小数或标注「测试」，测试版不推送、不打 tag、不发布 Release。
-- 每次发布：`CHANGELOG.md` 顶部加一条 `## vX.Y.Z（versionCode N，标题）` → APK 归档 `dist/` → `tools\checkpoint.ps1` 打 tag → 推送。
+- **正式版严格连号，绝不跳号**（版本号被历史条目占用时按修订号顺延）；本地调试版一律在版本号后带一位小数或标注「测试」，测试版不推送、不打 tag、不发布 Release。
+- 每次发布：`CHANGELOG.md` 顶部加一条 `## vX.Y.Z（versionCode N，标题）` → 构建并归档 APK 到 `dist/` → `tools\publish.ps1` 提交、覆盖同名 tag 并推送 → 在 Actions 手动 Run workflow 并填 `tag` 建 Release、回填 `update/update.json`。
 - 回退：`pwsh -File tools\rollback.ps1 -Ref v5.2.9`，详见 [docs/版本存档与回退.md](./docs/版本存档与回退.md)。
 
 ---

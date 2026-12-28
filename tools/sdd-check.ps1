@@ -52,7 +52,7 @@ if ($hardColor.Count -eq 0) { Ok '颜色只用令牌' } else {
 }
 
 # 单卡分层：速览区必须由统一容器承载，不允许页面各画各的
-$pages = Join-Path $KT 'com\changan\carctrl\ui\Pages.kt'
+$pages = Join-Path $KT 'com\changan\carctrl\ui\SxTheme.kt'
 if ((Test-Path $pages) -and ((Get-Content $pages -Raw) -match 'SxCard')) { Ok '单卡分层结构' } else { Bad '单卡分层结构' '缺少 SxCard 容器' }
 
 Section '版本与记录'

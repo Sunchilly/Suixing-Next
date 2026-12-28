@@ -63,7 +63,7 @@ public final class Feedback {
         return !endpoint().isEmpty() || !token().isEmpty();
     }
 
-    /** 应用版本串，例如 5.3.0 (312)。 */
+    /** 应用版本串，例如 5.3.0 (315)。 */
     public static String appVersion(Context ctx) {
         try {
             PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);

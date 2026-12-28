@@ -222,9 +222,12 @@ fun StatusPage(onOpenLogin: () -> Unit = {}) {
         SxCard {
             SxSectionTitle("能量与续航", when {
                 loading -> "读取中…"
-                s?.updatedAt?.isNotEmpty() == true -> "${s?.updatedAt} 更新"
+                s?.updatedAt?.isNotEmpty() == true -> "车机 ${s?.updatedAt} · 本机 ${ui.fetchedAt} 读取"
+                ui.fetchedAt.isNotEmpty() -> "本机 ${ui.fetchedAt} 读取"
                 else -> ""
-            })
+            }) {
+                SxRefreshButton(loading) { vm.refresh(ctx) }
+            }
             Spacer(Modifier.height(6.dp))
             if (s?.error != null) {
                 Text(s.error, fontSize = 13.sp, color = SxTokens.statusAccent)
@@ -292,6 +295,16 @@ fun StatusPage(onOpenLogin: () -> Unit = {}) {
             val scope = rememberCoroutineScope()
             val acModes = listOf("自动", "制冷", "制热", "通风")
             val acOn = s.acOn == true
+            // 车端设定温度回读：车况给了合法值就同步滑块与本机偏好，
+            // 避免车端改过温度后本页仍停在旧值；下发中不动，防止覆盖用户刚调的值
+            LaunchedEffect(s.acSetTemp, airBusy) {
+                val t = s.acSetTemp?.takeIf { it in 18.0..32.0 }?.let { Math.round(it).toInt() }
+                    ?: return@LaunchedEffect
+                if (!airBusy && t != acTemp) {
+                    acTemp = t
+                    SxPrefs.setAc(ctx, acTemp, acMode, acWind)
+                }
+            }
 
             fun pushAir(on: Boolean) {
                 scope.launch {
@@ -511,7 +524,7 @@ private fun EnergyRing(
             }
             if (socFrac > 0.004f) {
                 drawArc(
-                    color = androidx.compose.ui.graphics.Color(0xFF12B5A6), startAngle = 0f, sweepAngle = 180f * socFrac, useCenter = false,
+                    color = SxTokens.ev, startAngle = 0f, sweepAngle = 180f * socFrac, useCenter = false,
                     topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
                     style = Stroke(width = sw, cap = StrokeCap.Round)
                 )
@@ -527,7 +540,7 @@ private fun EnergyRing(
                 Text(
                     socPct?.let { "电 ${Math.round(it)}%" } ?: "电 --",
                     fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                    color = androidx.compose.ui.graphics.Color(0xFF12B5A6)
+                    color = SxTokens.ev
                 )
             }
         }
