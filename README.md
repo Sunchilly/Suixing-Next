@@ -1,8 +1,8 @@
 # 随行 · 长安 UNI-V 数字钥匙
 
-> **状态：按需更新。** 当前版本 v5.3.4，仓库可读、可自建；不接 PR，问题走应用内「意见反馈」（免登录，直达 Issues），回复尽力而为。
+> **状态：按需更新。** 当前版本 v5.3.5，仓库可读、可自建；不接 PR，问题走应用内「意见反馈」（免登录，直达 Issues），回复尽力而为。
 
-![version](https://img.shields.io/badge/version-5.3.4-0A84FF)
+![version](https://img.shields.io/badge/version-5.3.5-0A84FF)
 ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84)
 ![license](https://img.shields.io/badge/license-MIT-77818F)
 
@@ -10,7 +10,7 @@
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | **v5.3.4**（versionCode 325） |
+| 当前版本 | **v5.3.5**（versionCode 326） |
 | 应用显示名 | 随行 |
 | 包名 | `com.changan.carctrl`（长期不变 —— 覆盖安装才不丢登录态与本机数字钥匙） |
 | 界面 | Kotlin + Jetpack Compose（无 WebView、无 H5 承载） |
@@ -156,7 +156,7 @@ adb install -r android\app\build\outputs\apk\release\app-release.apk
 发布一条命令走完「读源码版本号并交叉校验 → 校验 CHANGELOG 与已归档 APK → 由包现算体积与校验值生成更新清单 → 校验同名 tag 资产 → 提交 → 覆盖同名 tag → 推送」：
 
 ```powershell
-pwsh -File tools\publish.ps1 -VerName 5.3.4 -VerCode 325
+pwsh -File tools\publish.ps1 -VerName 5.3.5 -VerCode 326
 ```
 
 脚本不构建、不归档 APK：版本号唯一来源是 `android/app/build.gradle.kts`，`-VerName` / `-VerCode` 只用于交叉校验（不一致直接报错）；`update/update.json` 的 `versionCode` / `sizeBytes` / `sha256` 全部由 `dist\Suixing-UNI-V-<版本>.apk` 现算，写完回读比对。远端已有同名 tag 资产时会比对字节数与 `sha256`，不一致即中止并提示「本地这个包不是线上那个文件」。首次发版还没有远端资产时加 `-SkipAssetCheck`；只想核对线上资产与本地包是否一致时用 `-CheckAssetOnly`。
