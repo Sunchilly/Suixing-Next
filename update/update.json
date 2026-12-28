@@ -1,11 +1,11 @@
 {
   "versionCode": 315,
   "versionName": "5.3.0",
-  "apkUrl": "https://github.com/Sunchilly/Suixing-Key/releases/download/v5.3.0/Suixing-UNI-V-5.3.0.apk",
-  "sizeBytes": 39293258,
-  "sha256": "18f37c5aeca5c522f2c84b0f477498eb24d19a677954a28875a9d76a9c68f65e",
+  "apkUrl": "https://github.com/Sunchilly/Suixing-Key/releases/download/v5.3.1/Suixing-UNI-V-5.3.0.apk",
+  "sizeBytes": 39292516,
+  "sha256": "bc713380e5728450a41cce5f999ca440a3091c610ab75b83cf88fc83f60eaadf",
   "pageUrl": "https://github.com/Sunchilly/Suixing-Key/releases",
-  "publishedAt": "2026-12-27",
+  "publishedAt": "2026-12-28",
   "notes": [
     "首页 3D 车模改为固定视角，车窗按升降状态分层透光，车牌按实车位置贴合",
     "能量卡重做：可续航大字配环形进度，混动上油下电，燃油只画油环",
