@@ -64,7 +64,7 @@ public class WidgetBarProvider extends AppWidgetProvider {
             // 右上角控车通道切换：云端 ⇄ 蓝牙钥匙
             boolean ble = WidgetLogic.bleMode(ctx);
             v.setTextViewText(R.id.b_mode, ble ? "蓝牙 ⇄" : "云端 ⇄");
-            v.setTextColor(R.id.b_mode, ble ? 0xFF0A84FF : 0xFF77818F);
+            v.setTextColor(R.id.b_mode, ble ? 0xFF6EF2C8 : 0xFF8792A1);
             v.setOnClickPendingIntent(R.id.b_mode,
                     WidgetLogic.pi(ctx, WidgetBarProvider.class, widgetId, 8, WidgetLogic.ACTION_MODE, null));
             // 标题与空白区域同样绑刷新，杜绝桌面把空白点击当成「打开应用」

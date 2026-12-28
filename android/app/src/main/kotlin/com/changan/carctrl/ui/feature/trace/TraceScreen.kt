@@ -159,6 +159,13 @@ internal fun TraceContent() {
                 }
             }
         }
+        SxGlassCard {
+            SxSectionTitle("可用服务")
+            Spacer(Modifier.height(8.dp))
+            SxKeyRow("行程轨迹", "按日汇总 · 里程油耗", showDivider = false)
+            SxKeyRow("保养维保", "云端记录同步")
+            SxKeyRow("远程拍照", "车外 / 车内 · 车辆在线")
+        }
         Spacer(Modifier.height(4.dp))
     }
 }

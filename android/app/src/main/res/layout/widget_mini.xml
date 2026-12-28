@@ -23,7 +23,7 @@
             android:paddingTop="2dp"
             android:paddingBottom="2dp"
             android:text="我的爱车"
-            android:textColor="#12161D"
+            android:textColor="#EEF2F7"
             android:textSize="11sp"
             android:textStyle="bold"
             android:maxLines="1"
@@ -42,7 +42,7 @@
             android:clickable="true"
             android:focusable="true"
             android:text="云端"
-            android:textColor="#77818F"
+            android:textColor="#8792A1"
             android:textSize="9sp"
             android:includeFontPadding="false" />
     </LinearLayout>
@@ -62,7 +62,7 @@
             android:drawablePadding="1dp"
             android:gravity="center"
             android:text="启动"
-            android:textColor="#0A6BD6"
+            android:textColor="#6EF2C8"
             android:textSize="11sp"
             android:textStyle="bold"
             android:includeFontPadding="false" />
@@ -76,7 +76,7 @@
             android:drawablePadding="1dp"
             android:gravity="center"
             android:text="熄火"
-            android:textColor="#0A5AD6"
+            android:textColor="#6EF2C8"
             android:textSize="11sp"
             android:textStyle="bold"
             android:visibility="gone"
@@ -100,7 +100,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="油量"
-                android:textColor="#77818F"
+                android:textColor="#8792A1"
                 android:textSize="9sp"
                 android:includeFontPadding="false" />
             <TextView
@@ -109,7 +109,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="1dp"
                 android:text="--"
-                android:textColor="#12161D"
+                android:textColor="#EEF2F7"
                 android:textSize="12sp"
                 android:textStyle="bold"
                 android:includeFontPadding="false" />
@@ -125,7 +125,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="续航"
-                android:textColor="#77818F"
+                android:textColor="#8792A1"
                 android:textSize="9sp"
                 android:includeFontPadding="false" />
             <TextView
@@ -134,7 +134,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="1dp"
                 android:text="--"
-                android:textColor="#0A84FF"
+                android:textColor="#6EF2C8"
                 android:textSize="12sp"
                 android:textStyle="bold"
                 android:includeFontPadding="false" />
@@ -147,7 +147,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="3dp"
         android:text=""
-        android:textColor="#8A939F"
+        android:textColor="#6B7684"
         android:textSize="9sp"
         android:gravity="center"
         android:maxLines="1"

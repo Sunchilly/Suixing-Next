@@ -13,6 +13,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -104,7 +106,7 @@ class NativeMainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        setContent { SxTheme { SxApp() } }
+        setContent { SxTheme(dark = true) { SxApp() } }
     }
 }
 
@@ -112,7 +114,7 @@ class NativeMainActivity : ComponentActivity() {
 fun SxApp() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val dark = isSystemInDarkTheme()
+    val dark = true   // 全局固定深色：车况页是沉浸式暗场，其他页必须同一套明暗层级
     var current by remember { mutableStateOf("status") }
     var ctrlMode by remember { mutableStateOf("cloud") }
     var updInfo by remember { mutableStateOf<SxUpdater.Info?>(null) }
@@ -196,11 +198,10 @@ fun SxApp() {
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        // 内容区自己负责状态栏内边距，这样每页的整幅背景能一直画到状态栏后面，不在顶部留一条断色
+        contentWindowInsets = WindowInsets(0),
         topBar = {
-            SxTopBar(
-                title = tabs.first { it.key == current }.label,
-                trailing = null
-            )
+            // 四个 tab 都是「大标题写进页面内」的沉浸式布局，不再套统一顶栏
         },
         bottomBar = {
             SxBottomBar(current) { current = it }
@@ -210,7 +211,8 @@ fun SxApp() {
             Modifier
                 .fillMaxSize()
                 .padding(pad)
-                .padding(horizontal = 16.dp)
+                // 背景铺满屏幕两侧，横向内边距交给各页自己控制
+                .padding(horizontal = 0.dp)
         ) {
             Box(Modifier.fillMaxSize()) {
                 androidx.compose.runtime.key(epoch) {
@@ -317,18 +319,22 @@ private fun SxTopBar(title: String, trailing: (@Composable () -> Unit)? = null) 
     }
 }
 
-/** 底部导航：自绘线性图标 + 文字，选中态用主色，跟整页同一套描边语言 */
+/** 底部导航：自绘线性图标 + 文字；深色玻璃底 + 顶部 1px 描边，跟车况页同一套暗场语言 */
 @Composable
 private fun SxBottomBar(current: String, onPick: (String) -> Unit) {
     Row(
         Modifier.fillMaxWidth()
+            .background(Color(0xF2070A10))
+            .drawBehind {
+                drawLine(Color(0x14FFFFFF), Offset(0f, 0f), Offset(size.width, 0f), 1f)
+            }
             .navigationBarsPadding()
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         tabs.forEach { tab ->
             val on = current == tab.key
-            val col = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            val col = if (on) Color(0xFFF3F6FA) else Color(0xFF79828F)
             Column(
                 Modifier.weight(1f)
                     .clip(RoundedCornerShape(SxTokens.radiusInner))

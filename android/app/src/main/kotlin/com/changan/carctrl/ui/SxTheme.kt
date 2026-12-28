@@ -3,6 +3,7 @@ package com.changan.carctrl.ui
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -95,19 +96,26 @@ private val DarkScheme = darkColorScheme(
 
 @Composable
 fun SxTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (dark) DarkScheme else LightScheme, content = content)
+    androidx.compose.runtime.CompositionLocalProvider(LocalSxDark provides dark) {
+        MaterialTheme(colorScheme = if (dark) DarkScheme else LightScheme, content = content)
+    }
 }
 
+/** 全站统一卡片：深色主题下就是车况页那块玻璃卡，浅色主题保留白底 */
 @Composable
 fun SxCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(SxTokens.radiusCard))
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(18.dp),
-        content = content
-    )
+    if (LocalSxDark.current) {
+        SxGlassCard(modifier, padding = 16.dp, content = content)
+    } else {
+        Column(
+            modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(SxTokens.radiusCard))
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(18.dp),
+            content = content
+        )
+    }
 }
 
 @Composable
@@ -123,7 +131,7 @@ fun SxSectionTitle(
     ) {
         Text(
             text, fontSize = 10.5.sp, letterSpacing = 1.6.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (LocalSxDark.current) SxUi.InkDim else MaterialTheme.colorScheme.onSurfaceVariant
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (trailing.isNotEmpty()) {
@@ -143,9 +151,7 @@ fun SxRefreshButton(loading: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(SxTokens.radiusMicro))
-            .background(
-                MaterialTheme.colorScheme.primary.copy(alpha = if (loading) 0.05f else 0.12f)
-            )
+            .background(if (LocalSxDark.current) SxUi.Inner else MaterialTheme.colorScheme.primary.copy(alpha = if (loading) 0.05f else 0.12f))
             .clickable(enabled = !loading) { onClick() }
             .padding(horizontal = 10.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center
@@ -153,8 +159,7 @@ fun SxRefreshButton(loading: Boolean, onClick: () -> Unit) {
         Text(
             if (loading) "刷新中" else "刷新",
             fontSize = 10.5.sp, fontWeight = FontWeight.Medium,
-            color = if (loading) MaterialTheme.colorScheme.onSurfaceVariant
-            else MaterialTheme.colorScheme.primary
+            color = if (loading) SxUi.InkFaint else if (LocalSxDark.current) SxUi.Accent else MaterialTheme.colorScheme.primary
         )
     }
 }
@@ -189,6 +194,27 @@ fun SxVital(label: String, value: String, modifier: Modifier = Modifier, warn: B
 
 @Composable
 fun SxChip(text: String, selected: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    if (LocalSxDark.current) {
+        Box(
+            modifier
+                .clip(RoundedCornerShape(SxTokens.radiusSmall))
+                .background(if (selected) SxUi.AccentDim else SxUi.Inner)
+                .border(
+                    1.dp,
+                    if (selected) SxUi.LineAccent else SxUi.InnerLine,
+                    RoundedCornerShape(SxTokens.radiusSmall)
+                )
+                .clickable { onClick() }
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text, fontSize = 12.sp,
+                color = if (selected) SxUi.Accent else SxUi.InkDim,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            )
+        }
+        return
+    }
     Box(
         modifier
             .clip(RoundedCornerShape(SxTokens.radiusSmall))
@@ -210,11 +236,13 @@ fun SxChip(text: String, selected: Boolean = false, modifier: Modifier = Modifie
 /** 整行按钮：卡片底部的主操作（下载钥匙、开通这类），避免和状态文案挤在一行 */
 @Composable
 fun SxWideButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val dark = LocalSxDark.current
     Box(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(SxTokens.radiusSmall))
             .background(
-                MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 0.12f else 0.05f)
+                if (dark) SxUi.AccentDim
+                else MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 0.12f else 0.05f)
             )
             .clickable(enabled = enabled) { onClick() }
             .padding(vertical = 13.dp),
@@ -222,8 +250,11 @@ fun SxWideButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     ) {
         Text(
             text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            color = if (enabled) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant
+            color = when {
+                !enabled -> SxUi.InkFaint
+                dark -> SxUi.Accent
+                else -> MaterialTheme.colorScheme.primary
+            }
         )
     }
 }

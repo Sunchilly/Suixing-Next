@@ -1,32 +1,32 @@
 package com.changan.carctrl.ui.feature.status
 
-import com.changan.carctrl.ui.*
-import com.changan.carctrl.ui.feature.control.*
-import com.changan.carctrl.ui.feature.photo.*
-import com.changan.carctrl.ui.feature.trace.*
-import com.changan.carctrl.ui.feature.maint.*
-import com.changan.carctrl.ui.feature.mine.*
-
+import android.content.Context
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,21 +40,50 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.changan.carctrl.ui.*
 import kotlinx.coroutines.launch
 
+/* ---------------- 页面配色（深色定版，不跟随系统明暗） ---------------- */
+private val Ink = Color(0xFFEEF2F7)
+private val InkDim = Color(0xFF8792A1)
+private val InkFaint = Color(0x668792A1)
+private val Warn = Color(0xFFF0C070)
+private val AccentC = Color(0xFF6EF2C8)
+private val PageBase = Color(0xFF03050A)
+private val CardFillTop = Color(0x0FFFFFFF)
+private val CardFillBottom = Color(0x08FFFFFF)
+private val CardLine = Color(0x12FFFFFF)
+
+/**
+ * 车况页：整幅背景 + 静态车图 + 分层卡片。
+ *
+ * 顺序（与定版设计稿一致）：车辆昵称 → 总可续航 → 车图 → 车况速览（3×2）
+ * → 能量与续航（燃油 2×2 / 混动按动力分排）→ 座舱气候。
+ */
 @Composable
 fun StatusPage(onOpenLogin: () -> Unit = {}) {
     val ctx = LocalContext.current
-    // 数据与轮询都在 ViewModel 里，界面只订阅状态
     val vm = remember {
         androidx.lifecycle.ViewModelProvider(ctx as androidx.activity.ComponentActivity)
             .get(StatusViewModel::class.java)
@@ -62,623 +91,648 @@ fun StatusPage(onOpenLogin: () -> Unit = {}) {
     val ui by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.start(ctx) }
 
-    // 云端下发的可控指令集：舒适功能按钮只按它摆，车端不支持就不出现
-    var cmds by remember { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(Unit) {
-        val r = runCatching { CarApi.capabilities(ctx) }.getOrNull()
-        val arr = r?.optJSONArray("cmds")
-        val l = ArrayList<String>()
-        if (arr != null) for (i in 0 until arr.length()) arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { l.add(it) }
-        cmds = l
-    }
-    var comfortState by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
-    var comfortBusy by remember { mutableStateOf("") }
-
     val snap = ui.snap
     val loading = ui.loading
     val fallbackModel = remember { CarModels.selected(ctx) }
     val model = ui.model ?: fallbackModel
-    var paint by remember { mutableStateOf(SxPrefs.paint(ctx)) }
-    var glView by remember { mutableStateOf<com.changan.carctrl.gl.SxGlView?>(null) }
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    val bgCenter = if (dark) 0x1C232C else 0xF7F8FB
-    val bgEdge = if (dark) 0x0A0E13 else 0xD3DAE6
+    val hybrid = model.power != "fuel"
+    val nick = SxPrefs.carNick(ctx)
 
-    LaunchedEffect(paint) {
-        glView?.setPaint(paint)
-    }
+    val bg = rememberAsset(ctx, "status/bg.webp")
+    val car = rememberAsset(ctx, "status/" + model.code + ".webp")
 
-    // 车况 → 3D 联动：哪扇门开着就让哪扇门打开，哪扇窗开着就让哪扇窗降下来
-    LaunchedEffect(snap, glView, model.file) {
-        val s = snap ?: return@LaunchedEffect
-        var mask = 0
-        s.doorsOpen.forEach {
-            mask = mask or when (it) {
-                "主驾" -> 1; "副驾" -> 2; "左后" -> 4; "右后" -> 8; else -> 0
-            }
-        }
-        if (s.trunkOpen) mask = mask or 16
-        s.windowsOpen.forEach {
-            mask = mask or when (it) {
-                "主驾" -> 32; "副驾" -> 64; "左后" -> 128; "右后" -> 256; else -> 0
-            }
-        }
-        glView?.setOpen(mask)
-        // 上锁时后视镜合起，解锁再展开（和真车一个观感）
-        glView?.setMirrorFold(s.locked)
-    }
+    BoxWithConstraints(Modifier.fillMaxSize().background(PageBase)) {
+        val h = maxHeight
 
-    // 车牌：云端下发 → 直接贴到车模前后保险杠的牌照位（不再做角标）
-    val shownPlate = snap?.plate.orEmpty().ifEmpty { SxPrefs.plate(ctx) }
-    LaunchedEffect(glView, shownPlate) {
-        glView?.setPlate(shownPlate.ifEmpty { null })
-    }
-
-    // 车灯：控车页把「开灯/闪灯/灯光秀」发出去后写进本地状态，这里按 250ms 的节奏读回来推给车模。
-    // 闪灯带截止时间，必须轮询，不能只在页面进入时读一次
-    LaunchedEffect(glView) {
-        while (true) {
-            glView?.setLights(SxLights.current(ctx))
-            kotlinx.coroutines.delay(250L)
-        }
-    }
-
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Box(
-            Modifier.fillMaxWidth().height(252.dp)
-                .shadow(12.dp, RoundedCornerShape(SxTokens.radiusHero))
-                .clip(RoundedCornerShape(SxTokens.radiusHero))
-                .background(
-                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                        listOf(Color(0xFF000000 or bgCenter.toLong()), Color(0xFF000000 or bgEdge.toLong()))
-                    )
-                )
-                // 手指落在车模上就只转车模：在 Initial 阶段直接消费，
-                // 父级 verticalScroll 抢不到事件，页面不会跟着上下滚
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val down = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                            val first = down.changes.firstOrNull { it.pressed } ?: continue
-                            var last = first.position
-                            while (true) {
-                                val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                                val ch = e.changes.firstOrNull { it.id == first.id } ?: break
-                                val dx = ch.position.x - last.x
-                                val dy = ch.position.y - last.y
-                                last = ch.position
-                                if (dx != 0f || dy != 0f) glView?.rotateBy(dx, dy)
-                                e.changes.forEach { it.consume() }
-                                if (!ch.pressed) break
-                            }
-                        }
-                    }
-                }
-        ) {
-            if (model.file != null) {
-                // 换车型才重建视图；换漆只改 uniform，避免 SurfaceView 重建导致视角归零/黑闪
-                androidx.compose.runtime.key(model.file) {
-                    androidx.compose.ui.viewinterop.AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { c ->
-                            com.changan.carctrl.gl.SxGlView(
-                                c, "3D/${model.file}", paint,
-                                bgCenter, bgEdge, if (dark) 1.7f else 1f
-                            ).also { glView = it }
-                        }
-                    )
-                }
-            } else {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("该车型暂无可视模型", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Row(
-                Modifier.align(Alignment.TopStart).padding(14.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (dark) SxTokens.glassFillDark else SxTokens.glassFillLight)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // 副标题只显示车辆昵称 + 能源类型；不再显示车型名，且两者同字号
-                Text(
-                    SxPrefs.carNick(ctx), fontSize = 10.sp,
-                    color = if (dark) SxTokens.glassLabelDark else SxTokens.glassLabelLight,
-                    maxLines = 1,
-                    modifier = Modifier.widthIn(max = 118.dp),
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-                Text(
-                    "  ·  ${model.powerLabel}", fontSize = 10.sp,
-                    color = if (dark) SxTokens.glassSubDark else SxTokens.glassSubLight
-                )
-            }
-
-            // 车牌由 3D 内核贴在保险杠上，这里不再叠角标
-        }
-
-        // 车漆色板：只有颜色是云端不下发的，放车模卡外面，避免被 3D SurfaceView 抢触摸
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                "车漆", fontSize = 10.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.size(10.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SxPrefs.paints.forEach { (name, hex) ->
-                    val on = paint == hex
-                    Box(
-                        Modifier.size(if (on) 22.dp else 18.dp)
-                            .shadow(if (on) 5.dp else 0.dp, androidx.compose.foundation.shape.CircleShape)
-                            .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(Color(0xFF000000 or hex.toLong()))
-                            .clickable {
-                                paint = hex
-                                SxPrefs.setPaint(ctx, hex)
-                                glView?.setPaint(hex)
-                                toast(ctx, "车漆：$name")
-                            }
-                    )
-                }
-            }
-        }
-
-        val s = snap
-        SxCard {
-            SxSectionTitle("能量与续航", when {
-                loading -> "读取中…"
-                s?.updatedAt?.isNotEmpty() == true -> "车机 ${s?.updatedAt} · 本机 ${ui.fetchedAt} 读取"
-                ui.fetchedAt.isNotEmpty() -> "本机 ${ui.fetchedAt} 读取"
-                else -> ""
-            }) {
-                SxRefreshButton(loading) { vm.refresh(ctx) }
-            }
-            Spacer(Modifier.height(6.dp))
-            if (s?.syncing == true) {
-                Text("正在同步车辆信息…", fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (s?.error != null) {
-                Text(
-                    s.error, fontSize = 13.sp,
-                    color = if (s.needLogin) MaterialTheme.colorScheme.onSurfaceVariant
-                            else SxTokens.statusAccent
-                )
-                Spacer(Modifier.height(8.dp))
-                TextButton(onClick = onOpenLogin) { Text("登录") }
-            } else {
-                val fuel = s?.fuelLiters?.let { String.format(java.util.Locale.CHINA, "%.1f", it) } ?: "--"
-                val hybridNow = model.power != "fuel"
-                val soc = s?.soc
-                val chgLine = when {
-                    s?.chargeOn == true -> buildString {
-                        append("充电中")
-                        soc?.let { append(" · ${Math.round(it)}%") }
-                        s?.chargeLeftMin?.takeIf { it > 0 }?.let { append(" · 约 ${Math.round(it)} 分钟充满") }
-                    }
-                    s?.chargeGunIn == true -> "已插枪 · 未充电"
-                    s?.chargeOn == false -> "未在充电"
-                    else -> ""
-                }
-                // 两列：左列油量与里程，右列圆环与续航
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Box(Modifier.height(88.dp), contentAlignment = Alignment.CenterStart) {
-                            EnergyHero("可续航", s?.rangeKm?.let { "${Math.round(it)}" } ?: "--", "km")
-                        }
-                        EnergyItem("剩余油量（L）", fuel)
-                        if (hybridNow) {
-                            EnergyItem("剩余电量", soc?.let { "${Math.round(it)}%" } ?: "--")
-                            EnergyItem("平均电耗（kWh/100km）",
-                                s?.avgElec?.takeIf { it > 0 }?.let {
-                                    String.format(java.util.Locale.CHINA, "%.1f", it)
-                                } ?: "--")
-                        }
-                        EnergyItem("总里程（km）", s?.mileageKm?.let { "${Math.round(it)}" } ?: "--", valueSize = 18)
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            EnergyRing(
-                                fuelPct = s?.fuelPct,
-                                socPct = soc,
-                                hybrid = hybridNow,
-                                modifier = Modifier.size(88.dp)
-                            )
-                        }
-                        EnergyItem("预计满油续航（km）", s?.fuelFullKm?.let { "${Math.round(it)}" } ?: "--")
-                        if (hybridNow) EnergyItem("纯电续航（km）", s?.evRangeKm?.let { "${Math.round(it)}" } ?: "--")
-                        EnergyItem("平均油耗（L/100km）",
-                            s?.avgFuel?.let { String.format(java.util.Locale.CHINA, "%.1f", it) } ?: "--")
-                        if (chgLine.isNotEmpty() && (hybridNow || s?.chargeOn == true || s?.chargeGunIn == true)) {
-                            // 与左列「总里程」块（标签+数值）垂直居中对齐
-                            Box(Modifier.fillMaxWidth().height(42.dp), contentAlignment = Alignment.CenterStart) {
-                                ChargeLine(chgLine, s?.chargeOn == true)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (s != null && s.error == null) {
-            var airBusy by remember { mutableStateOf(false) }
-            var acTemp by remember { mutableStateOf(SxPrefs.acTemp(ctx)) }
-            var acMode by remember { mutableStateOf(SxPrefs.acMode(ctx)) }
-            var acWind by remember { mutableStateOf(SxPrefs.acWind(ctx)) }
-            val scope = rememberCoroutineScope()
-            val acModes = listOf("自动", "制冷", "制热", "通风")
-            val acOn = s.acOn == true
-            // 车端设定温度回读：车况给了合法值就同步滑块与本机偏好，
-            // 避免车端改过温度后本页仍停在旧值；下发中不动，防止覆盖用户刚调的值
-            LaunchedEffect(s.acSetTemp, airBusy) {
-                val t = s.acSetTemp?.takeIf { it in 18.0..32.0 }?.let { Math.round(it).toInt() }
-                    ?: return@LaunchedEffect
-                if (!airBusy && t != acTemp) {
-                    acTemp = t
-                    SxPrefs.setAc(ctx, acTemp, acMode, acWind)
-                }
-            }
-
-            fun pushAir(on: Boolean) {
-                scope.launch {
-                    airBusy = true
-                    if (on && SxPrefs.pin(ctx).isEmpty()) toast(ctx, "提示：还没设控车码，若车端要求会校验失败")
-                    SxPrefs.setAc(ctx, acTemp, acMode, acWind)
-                    val r = CarApi.air(ctx, on, acTemp, acMode, acWind)
-                    airBusy = false
-                    if (r.optBoolean("ok", false)) {
-                        toast(ctx, if (on) "空调已开：${acModes[acMode]} · ${acTemp}°C · 风量 ${acWind} 档" else "空调已关")
-                        vm.refresh(ctx)
-                    } else toast(ctx, "失败：" + jstr(r, "msg", "error"))
-                }
-            }
-
-            SxCard {
-                SxSectionTitle("座舱气候", if (airBusy) "下发中…" else if (acOn) "运行中" else "已关闭")
-                Spacer(Modifier.height(14.dp))
-
-                // 左侧大状态 + 右侧圆形电源键（比 Switch 更贴整体卡片风格）
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            if (acOn) "${acModes[acMode]} · ${acTemp}°C" else "空调已关闭",
-                            fontSize = 21.sp, fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "车内 ${s.inTemp?.let { "${Math.round(it)}°C" } ?: "--"} · 车外 " +
-                                (s.outTemp?.let { String.format(java.util.Locale.CHINA, "%.1f°C", it) } ?: "--") +
-                                " · 风量 ${acWind} 档",
-                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+        // 整页一条滚动链：背景画在这条链的最底层，跟内容一起往上滚，
+        // 不会固定在视口里，也不会被裁成一条细光带
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .drawBehind {
+                    val vh = h.toPx()
+                    bg?.let { bmp ->
+                        val s = size.width / bmp.width
+                        drawImage(
+                            image = bmp,
+                            dstOffset = IntOffset(0, (-vh * 0.04f).toInt()),
+                            dstSize = IntSize(size.width.toInt(), (bmp.height * s).toInt())
                         )
                     }
-                    AirPowerButton(acOn, !airBusy) { pushAir(!acOn) }
+                    // 下段收进深色，卡片压在过渡区上
+                    drawRect(
+                        Brush.verticalGradient(
+                            listOf(Color(0x0003050A), Color(0xD903050A), PageBase),
+                            startY = vh * 0.52f, endY = vh * 1.02f
+                        ),
+                        topLeft = Offset(0f, vh * 0.52f),
+                        size = Size(size.width, vh)
+                    )
+                    // 径向暗角，把视线压到车身上
+                    drawRect(
+                        Brush.radialGradient(
+                            0.36f to Color(0x00000000),
+                            0.74f to Color(0x5C000000),
+                            1f to Color(0xA8000000),
+                            center = Offset(size.width / 2f, vh * 0.24f),
+                            radius = size.width * 1.32f
+                        )
+                    )
                 }
+        ) {
 
-                Spacer(Modifier.height(14.dp))
-                Column(
-                    Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(SxTokens.radiusSmall))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f))
-                        .padding(horizontal = 14.dp, vertical = 13.dp)
-                ) {
-                    Text("模式", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        acModes.forEachIndexed { i, n ->
-                            AirModeTile(n, i == acMode, Modifier.weight(1f)) {
-                                acMode = i
-                                SxPrefs.setAc(ctx, acTemp, acMode, acWind)
-                                if (acOn) pushAir(true)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    AirStepper(
-                        label = "温度", value = "$acTemp°C",
-                        onMinus = {
-                            if (acTemp > 18) { acTemp--; SxPrefs.setAc(ctx, acTemp, acMode, acWind); if (acOn) pushAir(true) }
-                        },
-                        onPlus = {
-                            if (acTemp < 32) { acTemp++; SxPrefs.setAc(ctx, acTemp, acMode, acWind); if (acOn) pushAir(true) }
-                        }
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    AirStepper(
-                        label = "风量", value = "$acWind 档",
-                        onMinus = {
-                            if (acWind > 1) { acWind--; SxPrefs.setAc(ctx, acTemp, acMode, acWind); if (acOn) pushAir(true) }
-                        },
-                        onPlus = {
-                            if (acWind < 8) { acWind++; SxPrefs.setAc(ctx, acTemp, acMode, acWind); if (acOn) pushAir(true) }
-                        }
-                    )
-                }
-                Spacer(Modifier.height(9.dp))
+        // 视觉区高度随内容自适应：昵称、续航、车图依次排下来，
+        // 车图正好压在背景光带上
+        Box(Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.fillMaxWidth().statusBarsPadding()
+                    .padding(horizontal = 20.dp)
+            ) {
+                Spacer(Modifier.height(6.dp))
+
+            // ① 车辆昵称 + 能源类型
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(5.dp).clip(CircleShape).background(AccentC))
+                Spacer(Modifier.width(7.dp))
                 Text(
-                    if (acOn) "改动会立即下发到车端" else "关着的时候改参数只存本机，下次开启会带上",
-                    fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    nick, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+                Spacer(Modifier.width(7.dp))
+                Text(model.powerLabel, fontSize = 10.5.sp, color = InkDim.copy(alpha = 0.55f))
+            }
 
-                // 舒适功能：座椅加热 / 通风 / 方向盘加热 / 按摩，云端指令集里有才摆
-                val fns = comfortFns(cmds)
-                if (fns.isNotEmpty()) {
-                    Spacer(Modifier.height(14.dp))
-                    Text("舒适功能", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(8.dp))
-                    fns.chunked(2).forEach { rowFns ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rowFns.forEach { fn ->
-                                ComfortChip(
-                                    label = fn.label,
-                                    on = comfortState[fn.label],
-                                    busy = comfortBusy == fn.label,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    if (comfortBusy.isNotEmpty()) return@ComfortChip
-                                    val turningOff = comfortState[fn.label] == true && fn.offCmd != null
-                                    val target = if (turningOff) fn.offCmd!! else fn.onCmd
-                                    comfortBusy = fn.label
-                                    scope.launch {
-                                        val r = CarApi.control(ctx, target)
-                                        comfortBusy = ""
-                                        if (r.optBoolean("ok", false)) {
-                                            comfortState = comfortState + (fn.label to !turningOff)
-                                            toast(ctx, "${fn.label}已下发")
-                                        } else {
-                                            toast(ctx, "${fn.label}失败：" + jstr(r, "msg", "error").ifEmpty { "车辆未响应" })
-                                        }
-                                    }
-                                }
-                            }
-                            if (rowFns.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                        Spacer(Modifier.height(8.dp))
-                    }
-                }
-            }
-        }
-        SxCard {
-            SxSectionTitle("车况速览")
-            Spacer(Modifier.height(10.dp))
-            if (s?.syncing == true) {
-                Text("正在同步车辆信息…", fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (s?.error != null) {
-                Text(s.error, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            } else if (s != null) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SxVital("车锁", if (s.locked) "已锁" else "未锁", Modifier.weight(1f), warn = !s.locked)
-                    SxVital("发动机", s.engineLabel, Modifier.weight(1f), warn = s.engineLabel == "运行中")
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SxVital("车门", if (s.doorsOpen.isEmpty()) "全关" else s.doorsOpen.joinToString("、") + " 开",
-                        Modifier.weight(1f), warn = s.doorsOpen.isNotEmpty())
-                    SxVital("车窗", if (s.windowsOpen.isEmpty()) "全关" else s.windowsOpen.joinToString("、") + " 开",
-                        Modifier.weight(1f), warn = s.windowsOpen.isNotEmpty())
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SxVital("后备箱", if (s.trunkOpen) "已开启" else "已关闭", Modifier.weight(1f), warn = s.trunkOpen)
-                    SxVital("引擎盖", if (s.hoodOpen) "已开启" else "已关闭", Modifier.weight(1f), warn = s.hoodOpen)
-                }
-            } else {
-                Text("读取中…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-
-        SxCard {
-            SxSectionTitle("胎压监测", when {
-                s == null -> ""
-                s.tireWarn > 0 -> "kPa · ${s.tireWarn} 项异常"
-                else -> "kPa · 胎压正常"
-            })
-            Spacer(Modifier.height(10.dp))
-            val tires = s?.tires ?: emptyList()
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TireCell(tires.getOrNull(0), Modifier.weight(1f))
-                TireCell(tires.getOrNull(1), Modifier.weight(1f))
-            }
             Spacer(Modifier.height(8.dp))
+
+            // ② 总可续航：燃油给油量续航，混动给油电合计
+            Text("总可续航", fontSize = 10.5.sp, color = InkDim.copy(alpha = 0.62f))
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    snap?.rangeKm?.let { "" + Math.round(it) } ?: "--",
+                    fontSize = 48.sp, fontWeight = FontWeight.Bold,
+                    lineHeight = 52.sp, letterSpacing = (-1).sp,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    "km", fontSize = 13.sp, color = InkDim.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(bottom = 7.dp)
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // 车图：牌位在模型里已留空，不在图上叠角标
+            if (car != null) {
+                Image(
+                    bitmap = car, contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(1120f / 630f)
+                )
+            } else {
+                Box(
+                    Modifier.fillMaxWidth().aspectRatio(1120f / 630f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("该车型暂无可视模型", fontSize = 12.sp, color = InkDim)
+                }
+            }
+
+                Spacer(Modifier.height(14.dp))
+            }
+        }
+
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+            Spacer(Modifier.height(2.dp))
+
+            // 未登录 / 技术错误：做成卡片区第一块，不再浮在底部挡内容
+            if (snap?.error != null) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp)).background(Color(0x1FFFFFFF))
+                        .clickable { onOpenLogin() }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Text(
+                        snap?.error.orEmpty(), fontSize = 12.sp,
+                        color = if (snap?.needLogin == true) InkDim else Warn
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            // ③ 车况速览（3×2）
+            VitalsCard(snap, loading, ui.fetchedAt) { vm.refresh(ctx) }
+
+            Spacer(Modifier.height(12.dp))
+
+            // ④ 能量与续航
+            EnergyCard(snap, hybrid, loading) { vm.refresh(ctx) }
+
+            Spacer(Modifier.height(12.dp))
+
+            // ⑤ 座舱气候
+            AirCard(snap, loading) { vm.refresh(ctx) }
+
+            Spacer(Modifier.height(26.dp))
+        }
+        }
+    }
+}
+
+/* ---------------- 玻璃卡 ---------------- */
+
+@Composable
+private fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Brush.verticalGradient(listOf(CardFillTop, CardFillBottom)))
+            .drawBehind {
+                drawRoundRect(
+                    color = CardLine,
+                    topLeft = Offset(0.5f, 0.5f),
+                    size = Size(size.width - 1f, size.height - 1f),
+                    cornerRadius = CornerRadius(18.dp.toPx()),
+                    style = Stroke(width = 1f)
+                )
+            }
+            .padding(horizontal = 13.dp, vertical = 13.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun CardTitle(title: String, trailing: @Composable (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+        trailing?.invoke()
+    }
+}
+
+/* ---------------- 3. 车况速览 ---------------- */
+
+@Composable
+private fun VitalsCard(s: CarSnapshot?, loading: Boolean, fetchedAt: String, onRefresh: () -> Unit) {
+    val cells = ArrayList<VitalCell>()
+    cells.add(VitalCell(VitalIcon.Lock, "车锁",
+        if (s == null) "--" else if (s.locked) "已锁" else "未锁", s != null && !s.locked))
+    cells.add(VitalCell(VitalIcon.Door, "车门",
+        if (s == null) "--" else if (s.doorsOpen.isEmpty()) "全关" else s.doorsOpen.size.toString() + " 门开",
+        s != null && s.doorsOpen.isNotEmpty()))
+    cells.add(VitalCell(VitalIcon.Window, "车窗",
+        if (s == null) "--" else if (s.windowsOpen.isEmpty()) "全关" else s.windowsOpen.size.toString() + " 窗开",
+        s != null && s.windowsOpen.isNotEmpty()))
+    cells.add(VitalCell(VitalIcon.Trunk, "后备箱",
+        if (s == null) "--" else if (s.trunkOpen) "已开启" else "已关闭", s != null && s.trunkOpen))
+    cells.add(VitalCell(VitalIcon.Engine, "发动机",
+        s?.engineLabel ?: "--", s?.engineLabel == "运行中"))
+    cells.add(VitalCell(VitalIcon.Tire, "胎压",
+        if (s == null) "--" else if (s.tireWarn > 0) s.tireWarn.toString() + " 项异常" else "正常",
+        s != null && s.tireWarn > 0))
+
+    GlassCard {
+        CardTitle("车况速览") {
+            Text(
+                when {
+                    loading -> "读取中…"
+                    fetchedAt.isNotEmpty() -> fetchedAt + " 更新"
+                    else -> "点击刷新"
+                },
+                fontSize = 10.sp, color = InkFaint,
+                modifier = Modifier.clickable { onRefresh() }
+            )
+        }
+        Spacer(Modifier.height(9.dp))
+        var i = 0
+        while (i < cells.size) {
+            if (i > 0) Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                var j = i
+                while (j < i + 3 && j < cells.size) {
+                    VitalTile(cells[j], Modifier.weight(1f))
+                    j++
+                }
+                while (j < i + 3) {
+                    Spacer(Modifier.weight(1f))
+                    j++
+                }
+            }
+            i += 3
+        }
+    }
+}
+
+private data class VitalCell(val icon: VitalIcon, val label: String, val value: String, val warn: Boolean)
+
+@Composable
+private fun VitalTile(c: VitalCell, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .height(64.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0x0AFFFFFF))
+            .padding(start = 11.dp, end = 6.dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            VitalIconView(c.icon, if (c.warn) Warn else InkDim.copy(alpha = 0.55f))
+            Spacer(Modifier.width(5.dp))
+            Text(
+                c.label, fontSize = 9.5.sp,
+                color = if (c.warn) Warn.copy(alpha = 0.8f) else InkFaint
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            c.value, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+            color = if (c.warn) Warn else Ink,
+            maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/* ---------------- 4. 能量与续航 ---------------- */
+
+@Composable
+private fun EnergyCard(s: CarSnapshot?, hybrid: Boolean, loading: Boolean, onRefresh: () -> Unit) {
+    GlassCard {
+        CardTitle("能量与续航") {
+            Text(
+                when {
+                    loading -> "读取中…"
+                    s?.updatedAt?.isNotEmpty() == true -> "车机 " + s.updatedAt
+                    else -> "点击刷新"
+                },
+                fontSize = 10.sp, color = InkFaint,
+                modifier = Modifier.clickable { onRefresh() }
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+
+        val fuel = fmt1(s?.fuelLiters)
+        val fuelFull = s?.fuelFullKm?.let { "" + Math.round(it) } ?: "--"
+        val avgFuel = fmt1(s?.avgFuel)
+        val mile = s?.mileageKm?.let { "" + Math.round(it) } ?: "--"
+        val soc = s?.soc?.let { "" + Math.round(it) } ?: "--"
+        val evFull = s?.evRangeKm?.let { "" + Math.round(it) } ?: "--"
+        val avgElec = fmt1(s?.avgElec)
+
+        if (hybrid) {
+            // 混动：电量一排 → 油量一排 → 总里程单独一排
+            MetricRow(listOf(
+                Metric("剩余电量", soc, "%"),
+                Metric("预计满电续航", evFull, "km"),
+                Metric("平均电耗", avgElec, "kWh/100")
+            ))
+            Spacer(Modifier.height(12.dp))
+            MetricRow(listOf(
+                Metric("剩余油量", fuel, "L"),
+                Metric("预计满油续航", fuelFull, "km"),
+                Metric("平均油耗", avgFuel, "L/100")
+            ))
+            Spacer(Modifier.height(12.dp))
+            MetricRow(listOf(Metric("总里程", mile, "km")))
+        } else {
+            MetricRow(listOf(
+                Metric("剩余油量", fuel, "L"),
+                Metric("预计满油续航", fuelFull, "km")
+            ), two = true)
+            Spacer(Modifier.height(12.dp))
+            MetricRow(listOf(
+                Metric("平均油耗", avgFuel, "L/100km"),
+                Metric("总里程", mile, "km")
+            ), two = true)
+        }
+
+        val chg = when {
+            s?.chargeOn == true -> buildString {
+                append("充电中")
+                s.soc?.let { append(" · ").append(Math.round(it)).append("%") }
+                s.chargeLeftMin?.takeIf { it > 0 }?.let { append(" · 约 ").append(Math.round(it)).append(" 分钟充满") }
+            }
+            s?.chargeGunIn == true -> "已插枪 · 未充电"
+            else -> ""
+        }
+        if (chg.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(6.dp).clip(CircleShape)
+                        .background(if (s?.chargeOn == true) AccentC else InkFaint)
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(chg, fontSize = 11.sp, color = if (s?.chargeOn == true) AccentC else InkDim)
+            }
+        }
+    }
+}
+
+private fun fmt1(d: Double?): String =
+    d?.let { String.format(java.util.Locale.CHINA, "%.1f", it) } ?: "--"
+
+private data class Metric(val label: String, val value: String, val unit: String)
+
+@Composable
+private fun MetricRow(items: List<Metric>, two: Boolean = false) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items.forEach { m ->
+            Column(Modifier.weight(1f)) {
+                Text(m.label, fontSize = 9.5.sp, color = InkFaint, maxLines = 1)
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        m.value, fontSize = 19.sp, fontWeight = FontWeight.SemiBold,
+                        color = Ink, maxLines = 1
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        m.unit, fontSize = 10.sp, color = InkFaint,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
+            }
+        }
+        if (two && items.size == 1) {
+            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+/* ---------------- 5. 座舱气候 ---------------- */
+
+@Composable
+private fun AirCard(s: CarSnapshot?, loading: Boolean, onRefresh: () -> Unit) {
+    val ctx = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    var showDetail by remember { mutableStateOf(false) }
+    var acTemp by remember { mutableStateOf(SxPrefs.acTemp(ctx)) }
+    var acMode by remember { mutableStateOf(SxPrefs.acMode(ctx)) }
+    var acWind by remember { mutableStateOf(SxPrefs.acWind(ctx)) }
+    val scope = rememberCoroutineScope()
+    val acModes = listOf("自动", "制冷", "制热", "通风")
+    val acOn = s?.acOn == true
+
+    // 车端回读温度：车端改过就同步过来；下发中不动，避免覆盖用户刚点下的值
+    LaunchedEffect(s?.acSetTemp, busy) {
+        val t = s?.acSetTemp?.takeIf { it >= 18.0 && it <= 32.0 }?.let { Math.round(it).toInt() }
+            ?: return@LaunchedEffect
+        if (!busy && t != acTemp) {
+            acTemp = t
+            SxPrefs.setAc(ctx, acTemp, acMode, acWind)
+        }
+    }
+
+    fun push(on: Boolean) {
+        scope.launch {
+            busy = true
+            if (on && SxPrefs.pin(ctx).isEmpty()) toast(ctx, "提示：还没设控车码，若车端要求会校验失败")
+            SxPrefs.setAc(ctx, acTemp, acMode, acWind)
+            val r = CarApi.air(ctx, on, acTemp, acMode, acWind)
+            busy = false
+            if (r.optBoolean("ok", false)) {
+                toast(ctx, if (on) "空调已开：" + acModes[acMode] + " · " + acTemp + "°C · 风量 " + acWind + " 档" else "空调已关")
+                onRefresh()
+            } else toast(ctx, "失败：" + jstr(r, "msg", "error"))
+        }
+    }
+
+    GlassCard {
+        CardTitle("座舱气候") {
+            Text(
+                s?.inTemp?.let { "车内 " + Math.round(it) + "°C" } ?: "车内 --",
+                fontSize = 10.sp, color = InkFaint
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clickable { showDetail = true }) {
+                Text(
+                    if (loading && s == null) "读取中…"
+                    else if (acOn) acModes[acMode] + " · " + acTemp + "°C" else "空调已关闭",
+                    fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (acOn) Ink else Ink.copy(alpha = 0.72f)
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (acOn)
+                        "风量 " + acWind + " 档 · 车外 " +
+                            (s?.outTemp?.let { String.format(java.util.Locale.CHINA, "%.1f°C", it) } ?: "--")
+                    else "点这里调模式、温度与风量",
+                    fontSize = 10.5.sp, color = InkDim.copy(alpha = 0.62f)
+                )
+            }
             Box(
-                Modifier.fillMaxWidth().height(30.dp)
-                    .clip(RoundedCornerShape(SxTokens.radiusMicro))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                Modifier.size(44.dp).clip(CircleShape)
+                    .background(if (acOn) Color(0x226EF2C8) else Color(0x0DFFFFFF))
+                    .drawBehind {
+                        drawCircle(
+                            color = if (acOn) Color(0x556EF2C8) else Color(0x17FFFFFF),
+                            radius = size.minDimension / 2f - 0.5f,
+                            style = Stroke(width = 1f)
+                        )
+                    }
+                    .clickable(enabled = !busy) { push(!acOn) },
                 contentAlignment = Alignment.Center
             ) {
-                Text("四轮对应实车位置 · 左前/右前 — 左后/右后", fontSize = 10.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TireCell(tires.getOrNull(2), Modifier.weight(1f))
-                TireCell(tires.getOrNull(3), Modifier.weight(1f))
+                PowerGlyph(if (acOn) AccentC else InkDim.copy(alpha = 0.6f))
             }
         }
+    }
 
-        Spacer(Modifier.height(4.dp))
+    if (showDetail) {
+        AirDetailDialog(
+            acOn = acOn, busy = busy, modes = acModes,
+            mode = acMode, temp = acTemp, wind = acWind,
+            onMode = { acMode = it; SxPrefs.setAc(ctx, acTemp, acMode, acWind); if (acOn) push(true) },
+            onTemp = { acTemp = it; SxPrefs.setAc(ctx, acTemp, acMode, acWind); if (acOn) push(true) },
+            onWind = { acWind = it; SxPrefs.setAc(ctx, acTemp, acMode, acWind); if (acOn) push(true) },
+            onDismiss = { showDetail = false }
+        )
     }
 }
 
-/**
- * 能量圆环：左半圈按油量百分比、右半圈按电量百分比，两半都从底部起往上填，
- * 一半最多占到 50%，也就是油满 + 电满时才刚好把整圈填满。
- * 中心显示油量百分比（混动时下面再叠一行电量百分比）。
- */
 @Composable
-private fun EnergyRing(
-    fuelPct: Double?,
-    socPct: Double?,
-    hybrid: Boolean,
-    modifier: Modifier = Modifier
+private fun AirDetailDialog(
+    acOn: Boolean, busy: Boolean, modes: List<String>,
+    mode: Int, temp: Int, wind: Int,
+    onMode: (Int) -> Unit, onTemp: (Int) -> Unit, onWind: (Int) -> Unit,
+    onDismiss: () -> Unit
 ) {
-    val fuelFrac = ((fuelPct ?: 0.0) / 100.0).coerceIn(0.0, 1.0).toFloat()
-    val socFrac = if (hybrid) ((socPct ?: 0.0) / 100.0).coerceIn(0.0, 1.0).toFloat() else 0f
-    val track = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
-    Box(modifier, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            val sw = 9.dp.toPx()
-            val inset = sw / 2f
-            val arcSize = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw)
-            drawArc(
-                color = track, startAngle = 0f, sweepAngle = 360f, useCenter = false,
-                topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
-                style = Stroke(width = sw, cap = StrokeCap.Round)
-            )
-            if (fuelFrac > 0.004f) {
-                drawArc(
-                    // 纯燃油车：整圈按油量百分比；混动：左半圈最多 50%
-                    color = SxTokens.ok,
-                    startAngle = if (hybrid) 180f else -90f,
-                    sweepAngle = (if (hybrid) 180f else 360f) * fuelFrac,
-                    useCenter = false,
-                    topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
-                    style = Stroke(width = sw, cap = StrokeCap.Round)
-                )
-            }
-            if (socFrac > 0.004f) {
-                drawArc(
-                    color = SxTokens.ev, startAngle = 0f, sweepAngle = 180f * socFrac, useCenter = false,
-                    topLeft = androidx.compose.ui.geometry.Offset(inset, inset), size = arcSize,
-                    style = Stroke(width = sw, cap = StrokeCap.Round)
-                )
-            }
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                fuelPct?.let { "油 ${Math.round(it)}%" } ?: "油 --",
-                fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                color = if (fuelPct == null) MaterialTheme.colorScheme.onSurfaceVariant else SxTokens.ok
-            )
-            if (hybrid) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF10151C),
+        title = { Text("座舱气候", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Ink) },
+        text = {
+            Column {
                 Text(
-                    socPct?.let { "电 ${Math.round(it)}%" } ?: "电 --",
-                    fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                    color = SxTokens.ev
+                    if (acOn) "运行中 · 改动会立即下发" else "已关闭 · 改动只存本机，下次开启带上",
+                    fontSize = 11.sp, color = InkDim
                 )
+                Spacer(Modifier.height(14.dp))
+                Text("模式", fontSize = 10.sp, color = InkFaint)
+                Spacer(Modifier.height(7.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    var i = 0
+                    while (i < modes.size) {
+                        Box(
+                            Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(9.dp))
+                                .background(if (i == mode) Color(0x226EF2C8) else Color(0x0DFFFFFF))
+                                .clickable(enabled = !busy) { onMode(i) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(modes[i], fontSize = 12.sp, color = if (i == mode) AccentC else InkDim)
+                        }
+                        i++
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                StepperRow("温度", temp.toString() + "°C", temp > 18, temp < 32, busy,
+                    { onTemp(temp - 1) }, { onTemp(temp + 1) })
+                Spacer(Modifier.height(10.dp))
+                StepperRow("风量", wind.toString() + " 档", wind > 1, wind < 8, busy,
+                    { onWind(wind - 1) }, { onWind(wind + 1) })
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } }
+    )
+}
+
+@Composable
+private fun StepperRow(
+    label: String, value: String,
+    minusEnabled: Boolean, plusEnabled: Boolean, busy: Boolean,
+    onMinus: () -> Unit, onPlus: () -> Unit
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 11.sp, color = InkDim)
+        Spacer(Modifier.weight(1f))
+        Box(
+            Modifier.size(30.dp).clip(CircleShape).background(Color(0x0DFFFFFF))
+                .clickable(enabled = minusEnabled && !busy) { onMinus() },
+            contentAlignment = Alignment.Center
+        ) { Text("−", fontSize = 15.sp, color = if (minusEnabled) Ink else InkFaint) }
+        Text(
+            value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Ink,
+            modifier = Modifier.padding(horizontal = 12.dp)
+        )
+        Box(
+            Modifier.size(30.dp).clip(CircleShape).background(Color(0x0DFFFFFF))
+                .clickable(enabled = plusEnabled && !busy) { onPlus() },
+            contentAlignment = Alignment.Center
+        ) { Text("+", fontSize = 15.sp, color = if (plusEnabled) Ink else InkFaint) }
+    }
+}
+
+/* ---------------- 图标（Canvas 手绘 24×24，不依赖图标包） ---------------- */
+
+private enum class VitalIcon { Lock, Door, Window, Trunk, Engine, Tire }
+
+@Composable
+private fun VitalIconView(kind: VitalIcon, tint: Color, size: Dp = 14.dp) {
+    Canvas(Modifier.size(size)) {
+        val u = this.size.minDimension / 24f
+        val st = Stroke(width = 1.8f * u, cap = StrokeCap.Round)
+        fun o(x: Float, y: Float) = Offset(x * u, y * u)
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
+            drawLine(tint, o(x1, y1), o(x2, y2), strokeWidth = 1.8f * u, cap = StrokeCap.Round)
+        when (kind) {
+            VitalIcon.Lock -> {
+                drawRoundRect(
+                    tint, o(4.5f, 10.5f), Size(15 * u, 9.5f * u),
+                    CornerRadius(2.4f * u), style = st
+                )
+                val p = Path().apply {
+                    moveTo(8 * u, 10.5f * u); lineTo(8 * u, 7.8f * u)
+                    cubicTo(8 * u, 4.4f * u, 16 * u, 4.4f * u, 16 * u, 7.8f * u)
+                    lineTo(16 * u, 10.5f * u)
+                }
+                drawPath(p, tint, style = st)
+            }
+            VitalIcon.Door -> {
+                val a = Path().apply {
+                    moveTo(3.5f * u, 17.5f * u); lineTo(3.5f * u, 11.5f * u)
+                    lineTo(5.3f * u, 8.3f * u); lineTo(10.5f * u, 8.3f * u)
+                }
+                drawPath(a, tint, style = st)
+                val b = Path().apply {
+                    moveTo(20.5f * u, 17.5f * u); lineTo(20.5f * u, 11.5f * u)
+                    lineTo(18.7f * u, 8.3f * u); lineTo(13.5f * u, 8.3f * u)
+                }
+                drawPath(b, tint, style = st)
+                line(12 * u, 8.3f * u, 12 * u, 16f * u)
+                line(3.5f * u, 16f * u, 20.5f * u, 16f * u)
+            }
+            VitalIcon.Window -> {
+                drawRoundRect(
+                    tint, o(2.5f, 5.5f), Size(19 * u, 13 * u),
+                    CornerRadius(2.4f * u), style = st
+                )
+                line(9 * u, 6f * u, 9 * u, 18f * u)
+                line(15 * u, 6f * u, 15 * u, 18f * u)
+            }
+            VitalIcon.Trunk -> {
+                line(3 * u, 16.6f * u, 21 * u, 16.6f * u)
+                val p = Path().apply {
+                    moveTo(6 * u, 16.6f * u); lineTo(6 * u, 9.8f * u)
+                    lineTo(9 * u, 8f * u); lineTo(18.5f * u, 8f * u)
+                }
+                drawPath(p, tint, style = st)
+                drawCircle(tint, 1.6f * u, o(8f, 19f), style = Stroke(width = 1.6f * u))
+                drawCircle(tint, 1.6f * u, o(17f, 19f), style = Stroke(width = 1.6f * u))
+            }
+            VitalIcon.Engine -> {
+                line(12 * u, 3f * u, 12 * u, 9f * u)
+                line(8 * u, 9f * u, 16 * u, 9f * u)
+                val p = Path().apply {
+                    moveTo(6 * u, 12f * u); lineTo(6 * u, 13.5f * u)
+                    cubicTo(6 * u, 16.9f * u, 18 * u, 16.9f * u, 18 * u, 13.5f * u)
+                    lineTo(18 * u, 12f * u)
+                }
+                drawPath(p, tint, style = st)
+                line(4.5f * u, 20f * u, 19.5f * u, 20f * u)
+            }
+            VitalIcon.Tire -> {
+                drawCircle(tint, 8.4f * u, o(12f, 12f), style = Stroke(width = 1.8f * u))
+                line(12 * u, 7.6f * u, 12 * u, 16.4f * u)
+                line(8.4f * u, 12f * u, 15.6f * u, 12f * u)
             }
         }
     }
 }
 
-/** 舒适功能：一条能力对应一对“开/关”指令，云端没下发就整条不出现 */
-internal data class ComfortFn(val label: String, val onCmd: String, val offCmd: String?)
-
-internal fun comfortFns(cmds: List<String>): List<ComfortFn> {
-    fun isOff(c: String): Boolean {
-        val l = c.lowercase()
-        return l.startsWith("close") || l.startsWith("off") || l.startsWith("stop") ||
-            l.startsWith("end") || l.startsWith("cancel")
-    }
-    fun hit(c: String, tokens: List<String>): Boolean {
-        val l = c.lowercase()
-        return tokens.all { l.contains(it) }
-    }
-    val defs = listOf(
-        "座椅加热" to listOf(listOf("seat", "heat"), listOf("seat", "warm")),
-        "座椅通风" to listOf(listOf("seat", "vent"), listOf("seat", "blow"), listOf("seat", "fan")),
-        "方向盘加热" to listOf(listOf("steer", "heat"), listOf("wheel", "heat")),
-        "座椅按摩" to listOf(listOf("massage"))
-    )
-    val out = ArrayList<ComfortFn>()
-    for ((label, groups) in defs) {
-        val hits = cmds.filter { c -> groups.any { g -> hit(c, g) } }
-        if (hits.isEmpty()) continue
-        val onCmd = hits.firstOrNull { !isOff(it) } ?: hits.first()
-        val offCmd = hits.firstOrNull { isOff(it) }
-        if (isOff(onCmd) && offCmd == null) continue
-        out.add(ComfortFn(label, onCmd, offCmd))
-    }
-    return out
-}
-
 @Composable
-private fun ComfortChip(
-    label: String,
-    on: Boolean?,
-    busy: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val bg = when {
-        busy -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-        on == true -> SxTokens.ok.copy(alpha = 0.14f)
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-    }
-    val fg = when {
-        on == true -> SxTokens.ok
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Box(
-        modifier
-            .clip(RoundedCornerShape(SxTokens.radiusSmall))
-            .background(bg)
-            .then(if (busy) Modifier else Modifier.clickable { onClick() })
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            if (busy) "$label…" else label,
-            fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = fg
+private fun PowerGlyph(tint: Color) {
+    Canvas(Modifier.size(20.dp)) {
+        val u = this.size.minDimension / 24f
+        val st = Stroke(width = 1.8f * u, cap = StrokeCap.Round)
+        drawLine(
+            tint, Offset(12 * u, 4 * u), Offset(12 * u, 11 * u),
+            strokeWidth = 1.8f * u, cap = StrokeCap.Round
         )
-    }
-}
-
-/** 能量卡里的单个指标：标签在上、数值在下 */
-@Composable
-private fun EnergyItem(label: String, value: String, valueSize: Int = 22) {
-    Column {
-        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(3.dp))
-        Text(
-            value, fontSize = valueSize.sp, fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-    }
-}
-
-/** 充电状态行：小圆点 + 文字 */
-@Composable
-private fun ChargeLine(text: String, charging: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(7.dp)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(if (charging) SxTokens.charge else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
-        )
-        Spacer(Modifier.size(8.dp))
-        Text(text, fontSize = 16.sp, color = if (charging) SxTokens.charge else MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-/** 主数值：大号数字 + 基线对齐的小单位，标签在下 */
-@Composable
-private fun EnergyHero(label: String, value: String, unit: String) {
-    Column {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                value, fontSize = 44.sp, fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.alignByBaseline()
-            )
-            Spacer(Modifier.size(4.dp))
-            Text(
-                unit, fontSize = 15.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.alignByBaseline()
-            )
+        val p = Path().apply {
+            moveTo(7.2f * u, 6.8f * u)
+            cubicTo(3.4f * u, 9.6f * u, 3.9f * u, 15.2f * u, 7.7f * u, 17.4f * u)
+            cubicTo(9.8f * u, 18.6f * u, 12.6f * u, 18.6f * u, 14.7f * u, 17.4f * u)
+            cubicTo(18.5f * u, 15.2f * u, 19f * u, 9.6f * u, 15.2f * u, 6.8f * u)
         }
-        Spacer(Modifier.height(4.dp))
-        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        drawPath(p, tint, style = st)
     }
 }
+
+/* ---------------- 资源加载 ---------------- */
+
+private fun loadAssetBitmap(ctx: Context, path: String): ImageBitmap? = runCatching {
+    ctx.assets.open(path).use { BitmapFactory.decodeStream(it) }
+}.getOrNull()?.asImageBitmap()
+
+@Composable
+private fun rememberAsset(ctx: Context, path: String): ImageBitmap? =
+    remember(path) { loadAssetBitmap(ctx, path) }

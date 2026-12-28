@@ -1,7 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 桌面小组件底板：与 App 内卡片同一套冷白 / 云母底，22dp 圆角 + 1dp 极浅描边 -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <corners android:radius="22dp" />
-    <gradient android:angle="270" android:startColor="#FCFDFF" android:centerColor="#F7F9FC" android:endColor="#F0F3F9" />
-    <stroke android:width="1dp" android:color="#E4E9F2" />
-</shape>
+<!-- 桌面小组件底板：深靛蓝玻璃 + 右上青绿氛围光 + 极淡青边 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="26dp" />
+            <gradient android:angle="270" android:startColor="#122238" android:centerColor="#080F1A" android:endColor="#04070D" />
+            <stroke android:width="1dp" android:color="#336EF2C8" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="26dp" />
+            <gradient
+                android:type="radial"
+                android:centerX="0.82"
+                android:centerY="0.18"
+                android:gradientRadius="170dp"
+                android:startColor="#336EF2C8"
+                android:centerColor="#126EF2C8"
+                android:endColor="#00040B12" />
+        </shape>
+    </item>
+</layer-list>

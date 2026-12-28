@@ -1,28 +1,22 @@
 package com.changan.carctrl.ui.feature.mine
 
 import com.changan.carctrl.ui.*
-import com.changan.carctrl.ui.feature.status.*
-import com.changan.carctrl.ui.feature.control.*
-import com.changan.carctrl.ui.feature.photo.*
-import com.changan.carctrl.ui.feature.trace.*
-import com.changan.carctrl.ui.feature.maint.*
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -42,7 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -51,6 +44,11 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+/**
+ * 我的：账号 / 车辆 / 能量参数 / 关于。
+ * 没有头像体系，账号就是「登录态 + 账号标识 + 一个动作按钮」；
+ * 车漆、换色这类本应用不提供的入口一律不摆出来，只留真实能改的项。
+ */
 @Composable
 fun MinePage(onOpenLogin: () -> Unit) {
     val ctx = LocalContext.current
@@ -62,8 +60,6 @@ fun MinePage(onOpenLogin: () -> Unit) {
     val ui by vm.state.collectAsState()
     val info = ui.info
     val app = ui.app
-    var paint by remember { mutableStateOf(SxPrefs.paint(ctx)) }
-    var pickingPaint by remember { mutableStateOf(false) }
     var model by remember { mutableStateOf(CarModels.selected(ctx)) }
     var pickingModel by remember { mutableStateOf(false) }
 
@@ -71,64 +67,98 @@ fun MinePage(onOpenLogin: () -> Unit) {
 
     val logged = info?.optBoolean("hasToken", false) == true
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    SxPage(
+        title = "我的",
+        subtitle = if (logged) "账号 · 车辆 · 关于" else "登录后可读取车况、控车与钥匙"
     ) {
-        SxCard {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // 账号：无头像，只有登录态与账号标识
+        SxGlassCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        if (logged) "已登录" else "未登录", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                        color = if (logged) SxTokens.ok else SxTokens.statusAccent
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(6.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(if (logged) SxUi.Accent else SxUi.InkFaint)
+                        )
+                        Spacer(Modifier.size(7.dp))
+                        Text(
+                            if (logged) "已登录" else "未登录",
+                            fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                            color = if (logged) SxUi.Ink else SxUi.InkDim
+                        )
+                    }
+                    Spacer(Modifier.height(5.dp))
                     Text(
                         if (logged) {
                             val u = jstr(info, "uid")
-                            val p = jstr(info, "phone")
+                            val ph = jstr(info, "phone")
                             when {
-                                u.isNotEmpty() -> "uid：" + u
-                                p.isNotEmpty() -> "账号：" + p
-                                else -> "账号已登录 · 云端未下发 ID"
+                                ph.isNotEmpty() -> maskPhone(ph)
+                                u.isNotEmpty() -> "UID " + u
+                                else -> "账号已登录 · 云端未下发标识"
                             }
-                        }
-                        else "登录后可读取车况、控车与钥匙",
-                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        } else "登录后同步车辆与控车钥匙",
+                        fontSize = 11.sp, color = SxUi.InkFaint
                     )
                 }
-                SxChip(if (logged) "重新登录" else "登录") { onOpenLogin() }
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (logged) Color0FFFFFFF else SxUi.AccentDim)
+                        .border(
+                            1.dp,
+                            if (logged) SxUi.GlassLine else SxUi.LineAccent,
+                            RoundedCornerShape(999.dp)
+                        )
+                        .clickable { onOpenLogin() }
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        if (logged) "重新登录" else "立即登录",
+                        fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
+                        color = if (logged) SxUi.InkDim else SxUi.Accent
+                    )
+                }
             }
         }
 
+        // 车辆
+        SxGlassCard(padding = 15.dp) {
+            Text("车辆", fontSize = 10.5.sp, letterSpacing = 1.7.sp, color = SxUi.InkDim)
+            Spacer(Modifier.height(2.dp))
+            SxKeyRow("车辆昵称", SxPrefs.carNick(ctx), showDivider = false)
+            SxKeyRow("车牌", SxPrefs.plate(ctx).ifEmpty { "云端未下发" })
+            SxKeyRow(
+                "车模",
+                model.name + (if (CarModels.isManual(ctx)) " · 手动" else " · 自动"),
+                onClick = { pickingModel = true }
+            )
+        }
 
-        SxCard {
+        // 能量参数
+        SxGlassCard {
             val cloudTank = SxPrefs.cloudTank(ctx)
             val manualTank = SxPrefs.tank(ctx)
             val builtinTank = SxPrefs.builtinTank(ctx)
             val fromCloud = cloudTank in 20f..150f
-            SxSectionTitle("能量参数", if (fromCloud) "云端下发" else "手动填写")
-            Spacer(Modifier.height(10.dp))
             var tankDlg by remember { mutableStateOf(false) }
-            Row(
-                Modifier.fillMaxWidth().clickable(enabled = !fromCloud) { tankDlg = true }
-                    .padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("油箱容量", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                Text(
-                    if (fromCloud) String.format(java.util.Locale.CHINA, "%.0f L", cloudTank)
-                    else if (manualTank > 0f) String.format(java.util.Locale.CHINA, "%.0f L  ›", manualTank)
-                    else if (builtinTank > 0f) String.format(java.util.Locale.CHINA, "%.0f L  ›", builtinTank)
-                    else "未填写  ›",
-                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.height(4.dp))
+            Text("能量参数", fontSize = 10.5.sp, letterSpacing = 1.7.sp, color = SxUi.InkDim)
+            Spacer(Modifier.height(2.dp))
+            SxKeyRow(
+                "油箱容量",
+                if (fromCloud) String.format(java.util.Locale.CHINA, "%.0f L · 云端", cloudTank)
+                else if (manualTank > 0f) String.format(java.util.Locale.CHINA, "%.0f L · 手动", manualTank)
+                else if (builtinTank > 0f) String.format(java.util.Locale.CHINA, "%.0f L · 内置", builtinTank)
+                else "未填写",
+                onClick = if (fromCloud) null else ({ tankDlg = true }),
+                showDivider = false
+            )
             Text(
-                if (fromCloud) "容量由云端按车型下发，油量百分比与满油续航都按它折算"
-                else if (builtinTank > 0f) "云端没有下发容量，当前按车型内置值折算；点上方可改成实际升数"
-                else "云端没有下发容量，填入本车油箱升数后按它折算百分比",
-                fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (fromCloud) "容量由云端按车型下发，油量百分比与满油续航按它折算"
+                else if (builtinTank > 0f) "云端未下发容量，当前按车型内置值折算；点上方填入实际升数更准"
+                else "云端未下发容量，填入本车油箱升数后按它折算百分比",
+                fontSize = 10.sp, color = SxUi.InkFaint
             )
             if (tankDlg) {
                 var txt by remember {
@@ -163,152 +193,65 @@ fun MinePage(onOpenLogin: () -> Unit) {
             }
         }
 
-        SxCard {
-            SxSectionTitle("外观")
-            Spacer(Modifier.height(10.dp))
-            Row(
-                Modifier.fillMaxWidth().clickable { pickingModel = true }
-                    .padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("车模", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                Text(
-                    model.name + (if (CarModels.isManual(ctx)) "  ·  手动" else "  ·  自动") + "  ›",
-                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(
-                Modifier.fillMaxWidth().clickable { pickingPaint = true }
-                    .padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("车漆", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                Text(SxPrefs.paintName(paint) + "  ›", fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("车牌", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                Text(
-                    SxPrefs.plate(ctx).ifEmpty { "云端未下发" } + "  ·  自动",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        SxCard {
-            SxSectionTitle("关于")
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("版本", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                Text(
-                    jstr(app, "versionName").ifEmpty { "-" } + "（" + (jnum(app, "versionCode")?.toInt() ?: 0) + "）",
-                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.height(10.dp))
+        // 关于
+        SxGlassCard {
+            Text("关于", fontSize = 10.5.sp, letterSpacing = 1.7.sp, color = SxUi.InkDim)
+            Spacer(Modifier.height(2.dp))
+            SxKeyRow(
+                "版本",
+                jstr(app, "versionName").ifEmpty { "-" } + "（" + (jnum(app, "versionCode")?.toInt() ?: 0) + "）",
+                showDivider = false
+            )
             var checking by remember { mutableStateOf(false) }
             var pending by remember { mutableStateOf<SxUpdater.Info?>(null) }
-            Row(
-                Modifier.fillMaxWidth().clickable {
-                    if (checking) return@clickable
-                    checking = true
-                    scope.launch {
-                        val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            SxUpdater.check(ctx)
-                        }
-                        checking = false
-                        val info = r.info
-                        when {
-                            !r.ok -> toast(ctx, "检查失败：" + r.msg)
-                            info != null && SxUpdater.isNewer(ctx, info) -> {
-                                SxUpdater.markChecked(ctx, info.versionCode)
-                                pending = info
+            SxKeyRow(
+                "检查更新",
+                if (checking) "检查中…" else "",
+                onClick = {
+                    if (!checking) {
+                        checking = true
+                        scope.launch {
+                            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                SxUpdater.check(ctx)
                             }
-                            else -> toast(ctx, "已是最新版本 " + SxUpdater.currentName(ctx))
+                            checking = false
+                            val got = r.info
+                            when {
+                                !r.ok -> toast(ctx, "检查失败：" + r.msg)
+                                got != null && SxUpdater.isNewer(ctx, got) -> {
+                                    SxUpdater.markChecked(ctx, got.versionCode)
+                                    pending = got
+                                }
+                                else -> toast(ctx, "已是最新版本 " + SxUpdater.currentName(ctx))
+                            }
                         }
                     }
-                },
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("检查更新", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                Text(
-                    if (checking) "检查中…" else "›",
-                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            pending?.let { info ->
+                }
+            )
+            pending?.let { got ->
                 SxUpdateDialog(
-                    info = info,
+                    info = got,
                     currentCode = SxUpdater.currentCode(ctx),
                     onDismiss = { pending = null }
                 )
             }
-            Spacer(Modifier.height(10.dp))
             var feedbackOpen by remember { mutableStateOf(false) }
-            Row(
-                Modifier.fillMaxWidth().clickable { feedbackOpen = true },
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("意见反馈", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                Text("›", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            SxKeyRow("意见反馈", "", onClick = { feedbackOpen = true })
             if (feedbackOpen) FeedbackDialog(ctx, onClose = { feedbackOpen = false })
-            Spacer(Modifier.height(10.dp))
-            Row(
-                Modifier.fillMaxWidth().clickable {
-                    scope.launch {
-                        CarApi.logout(ctx)
-                        vm.reload(ctx)
-                        toast(ctx, "已退出登录")
-                    }
-                },
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("退出登录", fontSize = 13.sp, color = SxTokens.statusAccent)
-                Text("›", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (logged) {
+                SxKeyRow(
+                    "退出登录", "",
+                    onClick = {
+                        scope.launch {
+                            CarApi.logout(ctx)
+                            vm.reload(ctx)
+                            toast(ctx, "已退出登录")
+                        }
+                    },
+                    labelColor = SxUi.Warn
+                )
             }
         }
-        Spacer(Modifier.height(4.dp))
-    }
-
-    if (pickingPaint) {
-        AlertDialog(
-            onDismissRequest = { pickingPaint = false },
-            title = { Text("选择车漆") },
-            text = {
-                Column {
-                    SxPrefs.paints.forEach { (name, hex) ->
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .clickable {
-                                    paint = hex
-                                    SxPrefs.setPaint(ctx, hex)
-                                    pickingPaint = false
-                                    toast(ctx, "车漆：$name（车况页立即生效）")
-                                }
-                                .padding(vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                Modifier.size(18.dp)
-                                    .clip(androidx.compose.foundation.shape.CircleShape)
-                                    .background(Color(0xFF000000 or hex.toLong()))
-                            )
-                            Spacer(Modifier.size(12.dp))
-                            Text(name, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                            Spacer(Modifier.weight(1f))
-                            if (paint == hex) Text("●", fontSize = 11.sp, color = SxTokens.brand)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { pickingPaint = false }) { Text("关闭") } }
-        )
     }
 
     if (pickingModel) {
@@ -322,8 +265,8 @@ fun MinePage(onOpenLogin: () -> Unit) {
                 ) {
                     Text(
                         if (manual) "当前为手动指定，按车辆档案自动识别已暂停"
-                        else "按车辆档案自动识别；识别不准时可在这里指定，只影响 3D 显示，不影响控车与钥匙",
-                        fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        else "按车辆档案自动识别；识别不准时可在这里指定，只影响车况页显示的车图，不影响控车与钥匙",
+                        fontSize = 10.5.sp, color = SxUi.InkDim
                     )
                     Spacer(Modifier.height(8.dp))
                     CarModels.all.filter { it.file != null }.forEach { m ->
@@ -338,9 +281,9 @@ fun MinePage(onOpenLogin: () -> Unit) {
                                 .padding(vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(m.name, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                            Text(m.name, fontSize = 13.sp, color = SxUi.Ink)
                             Spacer(Modifier.weight(1f))
-                            if (model.key == m.key) Text("●", fontSize = 11.sp, color = SxTokens.brand)
+                            if (model.key == m.key) Text("●", fontSize = 11.sp, color = SxUi.Accent)
                         }
                     }
                     if (manual) {
@@ -356,7 +299,7 @@ fun MinePage(onOpenLogin: () -> Unit) {
                                 .padding(vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("恢复自动识别", fontSize = 13.sp, color = SxTokens.brand)
+                            Text("恢复自动识别", fontSize = 13.sp, color = SxUi.Accent)
                         }
                     }
                 }
@@ -365,6 +308,18 @@ fun MinePage(onOpenLogin: () -> Unit) {
         )
     }
 }
+
+/** 手机号只显示前三后四位，界面上不出现完整号码 */
+private fun maskPhone(p: String): String {
+    val d = p.filter { it.isDigit() }
+    if (d.length < 7) return p
+    return d.substring(0, 3) + "****" + d.substring(d.length - 4)
+}
+
+/** 胶囊底：半透明白，与胶囊描边配套 */
+private val Color0FFFFFFF = androidx.compose.ui.graphics.Color(0x0FFFFFFF)
+
+/** 车机蓝牙地址：支持自动找车（扫描 + 逐个地址确认），也可手填真实地址。 */
 /** 车机蓝牙地址：支持自动找车（扫描 + 逐个地址确认），也可手填真实地址。 */
 @Composable
 internal fun MacPicker(ctx: Context, bound: String, onPick: (String?) -> Unit) {

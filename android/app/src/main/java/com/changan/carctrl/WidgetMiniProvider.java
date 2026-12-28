@@ -66,7 +66,7 @@ public class WidgetMiniProvider extends AppWidgetProvider {
             // 右上角控车通道切换：云端 ⇄ 蓝牙钥匙
             boolean ble = WidgetLogic.bleMode(ctx);
             v.setTextViewText(R.id.m_mode, ble ? "蓝牙 ⇄" : "云端 ⇄");
-            v.setTextColor(R.id.m_mode, ble ? 0xFF0A84FF : 0xFF77818F);
+            v.setTextColor(R.id.m_mode, ble ? 0xFF6EF2C8 : 0xFF8792A1);
             v.setOnClickPendingIntent(R.id.m_mode, WidgetLogic.pi(ctx, WidgetMiniProvider.class, widgetId, 8, WidgetLogic.ACTION_MODE, null));
 
             // 主按钮：启动/熄火切换。已启动→显示"熄火"(idx5)，未启动→显示"启动"(idx2)

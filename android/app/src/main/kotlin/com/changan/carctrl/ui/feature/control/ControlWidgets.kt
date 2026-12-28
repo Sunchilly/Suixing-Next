@@ -8,6 +8,7 @@ import com.changan.carctrl.ui.feature.maint.*
 import com.changan.carctrl.ui.feature.mine.*
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -70,11 +71,11 @@ internal fun BleStatusBar(onBind: () -> Unit) {
     val findNote = jstr(s, "autoFindNote")
 
     val dot = when {
-        ready -> SxTokens.ok
-        gatt -> SxTokens.bleAccent
-        advNear -> SxTokens.warn
-        !macOk -> SxTokens.statusAccent
-        else -> SxTokens.idleDot
+        ready -> SxUi.Accent
+        gatt -> SxUi.Accent
+        advNear -> SxUi.Warn
+        !macOk -> SxUi.Warn
+        else -> SxUi.InkFaint
     }
     val title = when {
         ready -> "车机已连接"
@@ -93,24 +94,24 @@ internal fun BleStatusBar(onBind: () -> Unit) {
         mac.isNotEmpty() -> "已绑定车机地址 · 点右侧或点此刷新"
         findRunning -> findNote.ifEmpty { "正在扫描并逐个地址确认…" }
         err.isNotEmpty() -> err
-        else -> "点右侧「连接」自动找车，或到下方手填一次地址"
+        else -> "点「连接」自动找车，或下方手填地址"
     }
 
     Row(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(SxTokens.radiusSmall))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .background(SxUi.Inner)
+            .border(1.dp, SxUi.InnerLine, RoundedCornerShape(SxTokens.radiusSmall))
             .clickable { tick++ }
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+        Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface)
+            Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = SxUi.Ink)
             Text(sub, fontSize = 10.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                color = SxUi.InkFaint)
         }
         Spacer(Modifier.width(8.dp))
         Text(
@@ -120,7 +121,7 @@ internal fun BleStatusBar(onBind: () -> Unit) {
                 else -> "连接"
             },
             fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
-            color = if (findRunning || binding) MaterialTheme.colorScheme.onSurfaceVariant else SxTokens.bleAccent,
+            color = if (findRunning || binding) SxUi.InkFaint else SxUi.Accent,
             modifier = Modifier.clickable(enabled = !binding && !findRunning) {
                 binding = true
                 scope.launch {
@@ -193,7 +194,7 @@ internal fun CmdButton(c: Cmd, busy: Boolean, modifier: Modifier, enabled: Boole
 @Composable
 internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+        Text(label, Modifier.weight(1f), fontSize = 12.5.sp, color = SxUi.Ink)
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }

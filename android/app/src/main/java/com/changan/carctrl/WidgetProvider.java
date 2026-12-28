@@ -68,28 +68,29 @@ public class WidgetProvider extends AppWidgetProvider {
     static void render(Context ctx, AppWidgetManager mgr, int widgetId) {
         try {
             RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_carctrl);
+            // 车模：与 App 内车况页同一张透明底 webp，从卡片右上角伸出去
+            android.graphics.Bitmap car = WidgetCar.bitmap(ctx);
+            if (car != null) v.setImageViewBitmap(R.id.w_car, car);
             v.setTextViewText(R.id.w_title, WidgetLogic.carNick(ctx));
             v.setTextViewText(R.id.w_fuel, WidgetLogic.def(WidgetLogic.cached(ctx, WidgetLogic.K_FUEL)));
             v.setTextViewText(R.id.w_range, WidgetLogic.def(WidgetLogic.cached(ctx, WidgetLogic.K_RANGE)));
             v.setTextViewText(R.id.w_mileage, WidgetLogic.def(WidgetLogic.cached(ctx, WidgetLogic.K_MILEAGE)));
             v.setTextViewText(R.id.w_battery, WidgetLogic.def(WidgetLogic.cached(ctx, WidgetLogic.K_BATTERY)));
             v.setTextViewText(R.id.w_tyres, WidgetLogic.def(WidgetLogic.cached(ctx, WidgetLogic.K_TYRES)));
-            v.setTextViewText(R.id.w_btn_trunk, WidgetLogic.trunkOpen(ctx) ? "关尾门" : "开尾门");
 
             v.setTextViewText(R.id.w_status, WidgetLogic.statusOf(ctx, widgetId));
             // 右上角控车通道切换：网络 ⇄ 蓝牙钥匙
             boolean ble = WidgetLogic.bleMode(ctx);
             v.setTextViewText(R.id.w_mode, WidgetLogic.modeChip(ctx));
-            v.setTextColor(R.id.w_mode, ble ? 0xFF0A84FF : 0xFF77818F);
+            v.setTextColor(R.id.w_mode, ble ? 0xFF6EF2C8 : 0xFF8792A1);
             v.setOnClickPendingIntent(R.id.w_mode, WidgetLogic.pi(ctx, WidgetProvider.class, widgetId, 8, WidgetLogic.ACTION_MODE, null));
-            v.setOnClickPendingIntent(R.id.w_info, WidgetLogic.pi(ctx, WidgetProvider.class, widgetId, 9, WidgetLogic.ACTION_REFRESH, null));
+            v.setOnClickPendingIntent(R.id.w_car, WidgetLogic.pi(ctx, WidgetProvider.class, widgetId, 9, WidgetLogic.ACTION_REFRESH, null));
             // 标题与整卡空白区域也绑成「刷新车况」：不给系统留兜底点击（否则部分桌面会当成「打开应用」）
             v.setOnClickPendingIntent(R.id.w_title, WidgetLogic.pi(ctx, WidgetProvider.class, widgetId, 9, WidgetLogic.ACTION_REFRESH, null));
             v.setOnClickPendingIntent(R.id.w_root, WidgetLogic.pi(ctx, WidgetProvider.class, widgetId, 9, WidgetLogic.ACTION_REFRESH, null));
             // 2 行 × 3 列严格对齐；命令索引见 WidgetLogic.CMD_FIXED（0解锁 1锁车 2启动 3尾门 4寻车 5熄火）
-            int[] views = { R.id.w_btn_unlock, R.id.w_btn_lock, R.id.w_btn_engine,
-                    R.id.w_btn_engineoff, R.id.w_btn_trunk, R.id.w_btn_find };
-            int[] cmds = { 0, 1, 2, 5, 3, 4 };
+            int[] views = { R.id.w_btn_unlock, R.id.w_btn_lock, R.id.w_btn_engine, R.id.w_btn_find };
+            int[] cmds = { 0, 1, 2, 4 };
             for (int i = 0; i < views.length; i++) {
                 v.setOnClickPendingIntent(views[i],
                         WidgetLogic.pi(ctx, WidgetProvider.class, widgetId, cmds[i], WidgetLogic.ACTION_CMD, new int[]{ cmds[i] }));
