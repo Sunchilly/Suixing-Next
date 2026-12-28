@@ -7,9 +7,10 @@ import org.json.JSONObject
  * 官方同一套：能力位 -> 本地按钮目录 -> 按钮；这里把官方目录裁成随行需要的那部分。
  *
  * 规则：
- * 1. capKeys 命中任一且值为 1 -> 显示；命中项全为 0 -> 隐藏；一个都没有 -> 用 defaultOn。
- * 2. pending=true 的节点参数语义尚未实测（或官方没有对应能力位），一律不展示。
- * 3. 需要额外界面（温度滑杆、通道、地图）的节点不在本目录，走各自卡片。
+ * 1. capKeys 命中任一且值为 1 -> 显示；命中项全为 0、或这台车的配置里根本没有这些键 -> 隐藏（缺失即不支持）。
+ * 2. core=true 的基础指令（解锁/闭锁/车窗/寻车）例外：能力位缺失时也显示，避免配置没拉到就什么都不能点。
+ * 3. pending=true 的节点参数语义尚未实测（或官方没有对应能力位），一律不展示。
+ * 4. 需要额外界面（温度滑杆、通道、地图）的节点不在本目录，走各自卡片。
  *
  * 能力位键名以车辆档案实际下发为准，不要凭印象写；键名对不上会表现为「这台车看不到这个按钮」。
  */
@@ -31,7 +32,8 @@ internal data class CapNode(
     val capKeys: List<String>,
     val params: Map<String, String> = emptyMap(),
     val warn: Boolean = false,
-    val defaultOn: Boolean = true,
+    /** 基础指令：能力位缺失时仍然展示（解锁/闭锁/车窗/寻车这类每台车都有） */
+    val core: Boolean = false,
     val pending: Boolean = false
 )
 
@@ -40,11 +42,11 @@ internal object CapCatalog {
     /** 已确认可下发的节点 */
     private val stable: List<CapNode> = listOf(
         // 车身
-        CapNode("unlock", "解锁", CapGroup.BODY, "UnLockDoor", listOf("#doorBtn")),
-        CapNode("lock", "闭锁", CapGroup.BODY, "LockDoor", listOf("#doorBtn")),
+        CapNode("unlock", "解锁", CapGroup.BODY, "UnLockDoor", listOf("#doorBtn"), core = true),
+        CapNode("lock", "闭锁", CapGroup.BODY, "LockDoor", listOf("#doorBtn"), core = true),
         CapNode("trunkOpen", "开尾门", CapGroup.BODY, "OpenTrunk", listOf("#trunkBtn"), warn = true),
         CapNode("trunkClose", "关尾门", CapGroup.BODY, "CloseTrunk", listOf("#trunkBtn")),
-        CapNode("search", "寻车", CapGroup.BODY, "RemoteSearchCar", listOf("#OklightBtn")),
+        CapNode("search", "寻车", CapGroup.BODY, "RemoteSearchCar", listOf("#OklightBtn"), core = true),
         CapNode("flash", "闪灯", CapGroup.BODY, "FlashLight", listOf("#OklightBtn")),
         CapNode("horn", "鸣笛", CapGroup.BODY, "Whistle", listOf("#OklightBtn"), warn = true),
         CapNode("engineOn", "远程启动", CapGroup.BODY, "OpenEngine", listOf("#engineBtn", "#openEngine"), warn = true),
@@ -55,8 +57,8 @@ internal object CapCatalog {
         CapNode("smartSearch", "智能寻车", CapGroup.BODY, "SmartCarSearch", listOf("#smartCarSearch")),
 
         // 车窗
-        CapNode("winOpen", "开车窗", CapGroup.WINDOW, "OpenWindow", listOf("#windowBtn", "#windowOpen")),
-        CapNode("winClose", "关车窗", CapGroup.WINDOW, "CloseWindow", listOf("#windowBtn", "#windowClose")),
+        CapNode("winOpen", "开车窗", CapGroup.WINDOW, "OpenWindow", listOf("#windowBtn", "#windowOpen"), core = true),
+        CapNode("winClose", "关车窗", CapGroup.WINDOW, "CloseWindow", listOf("#windowBtn", "#windowClose"), core = true),
         CapNode("winSlit", "车窗留缝", CapGroup.WINDOW, "WindowSlit", listOf("#WindowSeamsBtn", "#windowWarping")),
 
         // 空调（温度/风量走空调卡片，这里只放开关）
@@ -126,16 +128,15 @@ internal object CapCatalog {
         stable.filter { allows(caps, it) }
             .filter { !bleOnly || it.cmd in bleCapable }
 
-    /** 能力位判定：命中任一为 1 显示；全为 0 隐藏；一个都没有用默认值 */
+    /**
+     * 能力位判定：这台车的配置里有这个键且为 1 才显示；值为 0 或压根没有这个键都不显示。
+     * core 基础指令不受配置缺失影响，避免配置没拉到时连解锁都点不了。
+     */
     fun allows(caps: JSONObject?, node: CapNode): Boolean {
-        if (caps == null || caps.length() == 0) return node.defaultOn
-        var hit = false
-        for (k in node.capKeys) {
-            if (!caps.has(k)) continue
-            hit = true
-            if (caps.optInt(k, 0) == 1) return true
+        if (caps != null) {
+            for (k in node.capKeys) if (caps.has(k) && caps.optInt(k, 0) == 1) return true
         }
-        return if (hit) false else node.defaultOn
+        return node.core
     }
 
     /** 当前通道下被能力位关掉的节点数（用于「已隐藏 N 项」提示，不能拿全部通道去比） */
