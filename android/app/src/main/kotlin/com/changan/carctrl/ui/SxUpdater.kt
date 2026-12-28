@@ -94,32 +94,32 @@ object SxUpdater {
 
     /**
      * 拉清单并解析；阻塞调用，请放在 IO 线程。
-     * 多源并行竞速、单源 6 秒超时、整体 8 秒封顶：任一源可用即可出结果，取 versionCode 最大者
-     * （CDN 缓存可能让某源滞后）；全部失败才报错。
+     * 多源并行、单源 3 秒超时，谁先回就用谁（不再等最慢的那个）；全部失败才报错。
      */
     fun check(ctx: Context): Result {
-        val infos = java.util.Collections.synchronizedList(ArrayList<Info>())
+        val first = java.util.concurrent.LinkedBlockingQueue<Info>()
         val errs = java.util.Collections.synchronizedList(ArrayList<String>())
-        val latch = java.util.concurrent.CountDownLatch(MANIFEST_URLS.size)
+        val done = java.util.concurrent.atomic.AtomicInteger(0)
         for (u in MANIFEST_URLS) {
             Thread {
                 try {
-                    val info = parseInfo(httpGet(u, 6000))
-                    infos.add(info)
+                    val info = parseInfo(httpGet(u, 3000))
                     SxLog.i(TAG, "check ok src=$u vc=${info.versionCode} name=${info.versionName}")
+                    first.offer(info)
                 } catch (e: Exception) {
-                    val m = e.message ?: e.javaClass.simpleName
-                    errs.add(m)
-                    SxLog.w(TAG, "check fail src=$u : $m")
+                    errs.add(e.message ?: e.javaClass.simpleName)
+                    SxLog.w(TAG, "check fail src=$u : ${e.message ?: e.javaClass.simpleName}")
                 } finally {
-                    latch.countDown()
+                    done.incrementAndGet()
                 }
             }.apply { isDaemon = true; name = "sx-update"; start() }
         }
-        latch.await(8, java.util.concurrent.TimeUnit.SECONDS)
-        val best = infos.maxByOrNull { it.versionCode }
-            ?: return Result(false, null, errs.firstOrNull() ?: "网络不可用")
-        return Result(true, best, "")
+        val deadline = System.currentTimeMillis() + 3500L   // 单源 3 秒，留 0.5 秒收尾
+        while (System.currentTimeMillis() < deadline) {
+            first.poll(120, java.util.concurrent.TimeUnit.MILLISECONDS)?.let { return Result(true, it, "") }
+            if (done.get() >= MANIFEST_URLS.size) break
+        }
+        return Result(false, null, errs.firstOrNull() ?: "网络不可用")
     }
 
     private fun parseInfo(txt: String): Info {

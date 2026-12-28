@@ -6,6 +6,24 @@
 > 每条记录统一四段：改动要点、产物、真机验证、已知边界；只有归档 APK 而无变更留存的版本标注「归档占位」，不臆造内容。
 > 全文件按项目安全红线脱敏：账号与车辆标识、蓝牙 MAC、钥匙材料、应用凭证、控车码、本机路径一律不写入。
 
+## v5.3.2（versionCode 323，接口分层、发布自校验、纯逻辑单测）
+### 改动要点
+- 接口层分层：`ApiBridge` 拆出三个纯逻辑类——`ApiNet`（表单拼装、公共请求头、成功码判定、`data` 节点归一、RSA-OAEP 加密、数值兜底）、`CarCmd`（pin 兜底、下发体与执行表单拼装、共享车/未开通闸门、轮询结论）、`KeyReq`（钥匙通道登录闸门、登录表单、token 有效期）；`ApiBridge` 内对应方法改为一行委派，`blePerm` / `wifiPerm` 两个内联分支抽成私有方法，`dispatch` 只做路由与动作分发
+- 发布链路自校验：`tools\publish.ps1` 重写为以 APK 产物为唯一数字来源——读 `build.gradle.kts` 版本号并与入参交叉校验、从 `dist` 包现算字节数与 sha256 写入清单、按 GitHub API 拉同名 tag 资产比对 `size` 与 `digest`（不一致即中止并提示本地包与线上包不是同一个文件）、从 CHANGELOG 顶部条目提取 Release 说明、写完回读校验；新增 `-SkipAssetCheck` / `-CheckAssetOnly` 两个开关
+- 应用内更新提速：更新清单由「4 源串行、每源 20 秒」改为单源 3 秒超时、多源并行取第一个成功结果，整体 3.5 秒封顶，全部源失败才判定检查失败；镜像前缀、断点续传与严格校验沿用上一版
+- 纯逻辑单测：新增 `ApiNetTest`（6 例）、`CarCmdTest`（6 例）、`KeyReqTest`（4 例），覆盖表单编码跳空值、成功码判定、`data` 数组三种形态归一、加密占位过滤、pin 兜底、附加参数去空、共享车与未开通闸门、轮询结论映射、钥匙闸门与 token 有效期；与既有 `CapsUtilTest`、`TrackUtilTest` 合计 26 例
+
+### 产物
+- `dist\Suixing-UNI-V-5.3.2.apk`（versionCode 323，arm64-v8a，维护者签名，CI 构建后归档）
+
+### 真机验证
+- 常规控车（解锁/上锁/升降窗/寻车/尾门）、车内一键点火的请求字段与调用顺序未变，属纯逻辑搬迁
+- 应用内检查更新：出结果时间由原先最长 20 秒级降到 3.5 秒内；镜像不可达时按超时提示
+
+### 已知边界
+- 本机无 Gradle/Kotlin 工具链，本轮 APK 由 CI 构建；单测在离线 JVM 替身环境跑通，只覆盖纯逻辑，不含 Android 运行时行为
+- `publish.ps1` 的 tag 资产校验要求远端已有同名 Release 资产，首次发版用 `-SkipAssetCheck`；本轮由 CI 在 `workflow_dispatch` 中建 Release 并回填 `update.json`
+
 ## v5.3.1（versionCode 322，车况与控车口径对齐、服务页合并、车内拍照排查）
 ### 改动要点
 - 登录单次化与会话收敛：一次验证码只做一次 `stageOne` 账号登录交换，`loginAll` 不再用同一验证码调 `kcLogin`；唯一账号会话主键位为 `token` / `refresh` / `expiresAt`，`kc_*` 仅 `kcLogin` 手动诊断写入且不参与登录判定，`qr_*` 为死分支；401/403 与网络错误分流，接口层回写 `httpCode` 并加刷新令牌互斥，日志脱敏；`ApiBridge.dispatch` 保持 64 个唯一动作

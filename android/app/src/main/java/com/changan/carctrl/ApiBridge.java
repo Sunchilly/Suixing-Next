@@ -47,12 +47,7 @@ public class ApiBridge {
     private static final String SIGN_CHARS = "ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz2345678";
     /** 缺少凭证时的统一提示（前端会直接显示）。 */
     public static final String MSG_NO_CREDS = "缺少应用凭证：请按 docs/BUILD.md 用 local/keys/appkeys.json 构建安装包";
-    private static final String[] HEAD_KEYS = {
-        "Accept", "vcs-app-id", "X-Requested-With", "response-form", "User-Agent"
-    };
-    private static final String[] HEAD_VALS = {
-        "application/json, text/plain, */*", "inCall", "cn.com.changan." + "cvim", "json", "okhttp/4.12.0"
-    };
+    // 公共请求头与网络基元见 ApiNet（HEAD_KEYS / HEAD_VALS 一并迁走）
 
     private final Context ctx;
     private final SharedPreferences sp;
@@ -163,22 +158,9 @@ public class ApiBridge {
     }
 
     // ---------- HTTP ----------
-    private static String enc(String s) throws Exception {
-        return URLEncoder.encode(s == null ? "" : s, "UTF-8");
-    }
+    private static String enc(String s) throws Exception { return ApiNet.enc(s); }
 
-    private static String form(JSONObject o) throws Exception {
-        StringBuilder sb = new StringBuilder();
-        Iterator<String> it = o.keys();
-        while (it.hasNext()) {
-            String k = it.next();
-            Object v = o.opt(k);
-            if (v == null || v == JSONObject.NULL) continue;
-            if (sb.length() > 0) sb.append('&');
-            sb.append(enc(k)).append('=').append(enc(String.valueOf(v)));
-        }
-        return sb.toString();
-    }
+    private static String form(JSONObject o) throws Exception { return ApiNet.form(o); }
 
     /** 返回解析后的 JSONObject；非 JSON 时包一层 {raw:...}；失败抛异常 */
     private JSONObject request(String url, String method, String body) throws Exception {
@@ -204,97 +186,28 @@ public class ApiBridge {
         return out;
     }
 
-    private static String header(Map<String, List<String>> headers, String name) {
-        if (headers == null) return "";
-        for (Map.Entry<String, List<String>> e : headers.entrySet()) {
-            if (name.equalsIgnoreCase(e.getKey()) && e.getValue() != null && !e.getValue().isEmpty()) {
-                String v = e.getValue().get(0);
-                return v == null ? "" : v.trim();
-            }
-        }
-        return "";
-    }
+    private static String header(Map<String, List<String>> headers, String name) { return ApiNet.header(headers, name); }
 
     /** 统一响应成功判定：兼容 {code:0} 与 {success:true}（按接口契约 code=0 / success=true 均可表示成功）。 */
-    private static boolean okResp(JSONObject r) {
-        if (r == null) return false;
-        return r.optInt("code", -1) == 0 || r.optBoolean("success", false);
-    }
+    private static boolean okResp(JSONObject r) { return ApiNet.okResp(r); }
 
     /** 把响应 data 归一成车辆数组：兼容 JSONArray、数组字符串、对象及对象字符串。 */
-    private static JSONArray dataArray(Object d, int depth) {
-        if (depth <= 0 || d == null || d == JSONObject.NULL) return null;
-        if (d instanceof JSONArray) return (JSONArray) d;
-        if (d instanceof String) {
-            String s = ((String) d).trim();
-            if (s.startsWith("[")) {
-                try { return new JSONArray(s); }
-                catch (Exception e) { SxLog.quiet("ApiBridge", e); return null; }
-            }
-            if (!s.startsWith("{")) return null;
-            try { d = new JSONObject(s); }
-            catch (Exception e) { SxLog.quiet("ApiBridge", e); return null; }
-        }
-        if (d instanceof JSONObject) {
-            JSONObject o = (JSONObject) d;
-            for (String k : new String[]{"list", "cars", "carList", "data", "records"}) {
-                JSONArray a = dataArray(o.opt(k), depth - 1);
-                if (a != null && a.length() > 0) return a;
-            }
-        }
-        return null;
-    }
+    private static JSONArray dataArray(Object d, int depth) { return ApiNet.dataArray(d, depth); }
 
-    private static boolean emptyNode(Object node) {
-        if (node == null || node == JSONObject.NULL) return true;
-        if (node instanceof String) return ((String) node).trim().isEmpty();
-        if (node instanceof JSONObject) return ((JSONObject) node).length() == 0;
-        if (node instanceof JSONArray) return ((JSONArray) node).length() == 0;
-        return false;
-    }
+    private static boolean emptyNode(Object node) { return ApiNet.emptyNode(node); }
 
     /** 车况节点归一：data 可能是字符串；加密响应的 cipherText 不能当车况字段回填。 */
-    private static JSONObject carNode(Object node) {
-        if (node instanceof JSONObject) {
-            JSONObject o = (JSONObject) node;
-            if (o.has("cipherText") && o.length() <= 3) return new JSONObject();
-            return o;
-        }
-        if (node instanceof String) {
-            String s = ((String) node).trim();
-            if (s.startsWith("{")) {
-                try { return new JSONObject(s); }
-                catch (Exception e) { SxLog.quiet("ApiBridge", e); }
-            }
-        }
-        return new JSONObject();
-    }
+    private static JSONObject carNode(Object node) { return ApiNet.carNode(node); }
 
     /** 公共请求头 + 调用点附加头，合成一份交给 {@link Http}。 */
-    private String[][] headersWith(String[][] extra) {
-        int base = HEAD_KEYS.length;
-        int n = base + (extra == null ? 0 : extra.length);
-        String[][] all = new String[n][];
-        for (int i = 0; i < base; i++) all[i] = new String[]{HEAD_KEYS[i], HEAD_VALS[i]};
-        if (extra != null) System.arraycopy(extra, 0, all, base, extra.length);
-        return all;
-    }
+    private String[][] headersWith(String[][] extra) { return ApiNet.headersWith(extra); }
     // ---------- RSA-OAEP(SHA-256, MGF1-SHA256) ----------
     private static String encryptText(String plain, String publicKeyBase64) throws Exception {
-        String b64 = publicKeyBase64.replaceAll("\\s", "")
-            .replace("-----BEGINPUBLICKEY-----", "").replace("-----ENDPUBLICKEY-----", "");
-        byte[] der = Base64.getDecoder().decode(b64);
-        PublicKey pub = KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(der));
-        Cipher c = Cipher.getInstance("RSA/ECB/OAEPPadding");
-        OAEPParameterSpec spec = new OAEPParameterSpec("SHA-256", "MGF1",
-            MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT);
-        c.init(Cipher.ENCRYPT_MODE, pub, spec);
-        byte[] enc = c.doFinal(plain.getBytes(StandardCharsets.UTF_8));
-        return Base64.getEncoder().encodeToString(enc);
+        return ApiNet.encryptText(plain, publicKeyBase64);
     }
 
     private static String encryptCmd(JSONObject plain, String publicKeyBase64) throws Exception {
-        return encryptText(plain.toString(), publicKeyBase64);
+        return ApiNet.encryptCmd(plain, publicKeyBase64);
     }
 
     // ---------- routes ----------
@@ -351,17 +264,7 @@ public class ApiBridge {
                 case "blePrepare": return BleBridge.prepare(ctx).toString();
                 // 蓝牙扫描/连接是 Android 12+ 的运行时权限，必须由系统弹窗让用户点同意，
                 // 之前只在设置里手动给才生效，进控车页要能自己拉起来
-                case "blePerm": {
-                    java.util.List<String> miss = com.changan.carctrl.ble.BlePermissions.missing(ctx);
-                    if (!miss.isEmpty() && ctx instanceof android.app.Activity) {
-                        try {
-                            ((android.app.Activity) ctx).requestPermissions(
-                                    miss.toArray(new String[0]), 3302);
-                        } catch (Throwable ignored) { SxLog.quiet("ApiBridge", ignored); }
-                    }
-                    return new JSONObject().put("ok", miss.isEmpty()).put("missing", miss.size())
-                            .put("msg", miss.isEmpty() ? "蓝牙权限已具备" : "已弹出蓝牙授权，请选择允许").toString();
-                }
+                case "blePerm": return blePerm();
                 case "bleDiag": return BleBridge.diag(ctx).toString();
                 case "bleSelfTest": return BleBridge.selfTest(ctx).toString();
                 case "bleExec": return BleBridge.exec(ctx, p.optString("cmd", p.optString("command", ""))).toString();
@@ -509,19 +412,7 @@ public class ApiBridge {
                 return new JSONObject().put("ok", true).put("versionName", vn).put("versionCode", vc).toString();
             }
                 // WiFi 省电判据需要定位权限才能读到 WiFi 信号强度（Android 12+ 限制）
-                case "wifiPerm": {
-                    boolean granted = ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                            == android.content.pm.PackageManager.PERMISSION_GRANTED;
-                    if (!granted && ctx instanceof android.app.Activity) {
-                        try {
-                            ((android.app.Activity) ctx).requestPermissions(
-                                    new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION}, 3301);
-                        } catch (Throwable ignored) { SxLog.quiet("ApiBridge", ignored); }
-                    }
-                    return new JSONObject().put("ok", true).put("granted", granted)
-                            .put("msg", granted ? "定位权限已具备，WiFi 省电判据可用（系统定位也需开启）"
-                                    : "已弹出定位授权，请选择「仅在使用中允许」；授权后连 WiFi 才会暂停探测").toString();
-                }
+                case "wifiPerm": return wifiPerm();
                 case "debugGet": return new JSONObject()
                         .put("ok", true)
                         .put("debug", ctx.getSharedPreferences("carctrl", Context.MODE_PRIVATE)
@@ -642,17 +533,8 @@ public class ApiBridge {
 
     /** 钥匙通道车控登录（v2）：返回 data.token，SxKey registerSdk 认这个 token。 */
     private JSONObject kcLogin(String phone, String code) throws Exception {
-        JSONObject f = new JSONObject()
-            .put("phone", phone)
-            .put("verifyCode", code)
-            .put("needToken", "false")
-            .put("isNev", "0")
-            .put("type", "0");
-        String[][] hdr = new String[][]{
-            {"vcs-app-id", "inCall"},
-            {"charset", "utf-8"},
-            {"User-Agent", "okhttp/4.12.0"}
-        };
+        JSONObject f = KeyReq.loginForm(phone, code);
+        String[][] hdr = KeyReq.LOGIN_HEADERS;
         JSONObject r = request(BASE + "/app2/api/v2/user/login", "POST", form(f), hdr);
         JSONObject out = new JSONObject().put("code", r.optInt("code", -1)).put("msg", r.optString("msg", ""));
         JSONObject d = r.optJSONObject("data");
@@ -680,10 +562,7 @@ public class ApiBridge {
     }
 
     /** 申请蓝牙钥匙的登录态闸门：只认账号 token，可用返回空串，否则返回给用户看的原因。 */
-    private String kcGate() {
-        if (!sp.getString("token", "").isEmpty()) return "";
-        return "登录已失效：请重新登录后再申请蓝牙钥匙";
-    }
+    private String kcGate() { return KeyReq.gateReason(sp.getString("token", "")); }
 
     /** 用 kc_refresh 走 OAuth 刷新，续期成功则覆盖本地 token（跟车况通道同一套刷新网关）。 */
     private boolean refreshKc(String rf) {
@@ -1316,33 +1195,15 @@ public class ApiBridge {
             pubB64 = ko.optString("publicKey", ko.optString("key", ""));
         } else pubB64 = "";
 
-        // 3. 加密（前端 pin 为空时回退到本机保存的控车码）
-        String pinInput = p.optString("pin", "").trim();
-        if (pinInput.isEmpty()) pinInput = pin().trim();
-        JSONObject plain = new JSONObject()
-            .put("pinVerifyCode", pinVerifyCode)
-            .put("cmd", p.optString("cmd", ""))
-            .put("type", p.optString("cmd", ""))
-            .put("pin", pinInput)
-            .put("wifiPassword", "");
+        // 3. 加密（前端 pin 为空时回退到本机保存的控车码）；下发体拼装见 CarCmd
+        String pinInput = CarCmd.resolvePin(p.optString("pin", ""), pin());
+        JSONObject plain = CarCmd.buildPlain(pinVerifyCode, p.optString("cmd", ""), pinInput);
         String s = encryptCmd(plain, pubB64);
 
         // 4. 执行（空调等指令附带额外参数，云端以 &key=value 拼在 URL 上）
-        JSONObject exf = new JSONObject().put("carId", cid).put("token", tk)
-            .put("isNev", "0").put("s", s);
-        JSONObject extra = p.optJSONObject("params");
-        if (extra != null) {
-            Iterator<String> eit = extra.keys();
-            while (eit.hasNext()) {
-                String k = eit.next();
-                Object v = extra.opt(k);
-                if (v != null && v != JSONObject.NULL && !"".equals(String.valueOf(v))) {
-                    exf.put(k, String.valueOf(v));
-                }
-            }
-        }
+        JSONObject exf = CarCmd.buildExecForm(cid, tk, s, p.optJSONObject("params"));
         String cmd = p.optString("cmd", "");
-        boolean photoCmd = "InCarPhoto".equals(cmd) || "photograph".equals(cmd);
+        boolean photoCmd = CarCmd.isPhoto(cmd);
         SxLog.i("CarCtrlApi", "exec cmd=" + cmd + " params="
                 + (p.optJSONObject("params") == null ? "{}" : p.optJSONObject("params").toString()));
         JSONObject ex = request(BASE + "/app2/api/v3/control/execute?" + form(exf), "POST", "");
@@ -1371,13 +1232,13 @@ public class ApiBridge {
                 JSONObject dd = (JSONObject) d;
                 String hs = dd.optString("handleStatus", "");
                 lastStatus = hs;
-                if ("Completed".equals(hs)) {
+                String v = CarCmd.verdict(hs);
+                if ("done".equals(v)) {
                     String desc = dd.optString("handleStatusDesc", "");
                     return new JSONObject().put("ok", true).put("msg", desc.isEmpty() ? "执行成功" : desc).put("desc", desc);
                 }
-                if ("Failed".equals(hs) || "Timeout".equals(hs)) {
-                    String desc = dd.optString("handleStatusDesc", "");
-                    throw new Exception(desc.isEmpty() ? ("Timeout".equals(hs) ? "车辆未响应" : "执行失败") : "执行失败：" + desc);
+                if ("fail".equals(v)) {
+                    throw new Exception(CarCmd.failText(hs, dd.optString("handleStatusDesc", "")));
                 }
             }
         }
@@ -1508,11 +1369,7 @@ public class ApiBridge {
         return out;
     }
 
-    private static Double numOrNull(Object v) {
-        if (v == null || v == JSONObject.NULL) return null;
-        try { return Double.parseDouble(String.valueOf(v)); }
-        catch (Exception e) { return null; }
-    }
+    private static Double numOrNull(Object v) { return ApiNet.numOrNull(v); }
 
     /** 智能维保：微应用 micro.cn.com.uni.maintainNew 路由（字段见 web/API.md）
      *  GET m.iov.changan.com.cn/mt/uc/api/maintenance/next    → mileLeft/dayLeft/maintainMile/advices
@@ -1620,9 +1477,7 @@ public class ApiBridge {
         return out;
     }
 
-    private static void putNum(JSONObject o, String k, Double v) throws Exception {
-        if (v == null) o.put(k, JSONObject.NULL); else o.put(k, v);
-    }
+    private static void putNum(JSONObject o, String k, Double v) throws Exception { ApiNet.putNum(o, k, v); }
 
     /** 车辆体检：仅取页面使用的 getCheckResult + getCheckList（2 个并发请求，替代原先 4 个） */
     private JSONObject carcheck(JSONObject p) throws Exception {
@@ -1705,6 +1560,33 @@ public class ApiBridge {
     private JSONObject setPin(JSONObject p) throws Exception {
         sp.edit().putString("pinCode", p.optString("pin", "")).apply();
         return new JSONObject().put("ok", true);
+    }
+
+    /** 蓝牙扫描/连接是 Android 12+ 的运行时权限，必须由系统弹窗让用户点同意 */
+    private String blePerm() {
+        java.util.List<String> miss = com.changan.carctrl.ble.BlePermissions.missing(ctx);
+        if (!miss.isEmpty() && ctx instanceof android.app.Activity) {
+            try {
+                ((android.app.Activity) ctx).requestPermissions(miss.toArray(new String[0]), 3302);
+            } catch (Throwable ignored) { SxLog.quiet("ApiBridge", ignored); }
+        }
+        return new JSONObject().put("ok", miss.isEmpty()).put("missing", miss.size())
+                .put("msg", miss.isEmpty() ? "蓝牙权限已具备" : "已弹出蓝牙授权，请选择允许").toString();
+    }
+
+    /** WiFi 省电判据需要定位权限才能读到 WiFi 信号强度（Android 12+ 限制） */
+    private String wifiPerm() {
+        boolean granted = ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        if (!granted && ctx instanceof android.app.Activity) {
+            try {
+                ((android.app.Activity) ctx).requestPermissions(
+                        new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION}, 3301);
+            } catch (Throwable ignored) { SxLog.quiet("ApiBridge", ignored); }
+        }
+        return new JSONObject().put("ok", true).put("granted", granted)
+                .put("msg", granted ? "定位权限已具备，WiFi 省电判据可用（系统定位也需开启）"
+                        : "已弹出定位授权，请选择「仅在使用中允许」；授权后连 WiFi 才会暂停探测").toString();
     }
 }
 
