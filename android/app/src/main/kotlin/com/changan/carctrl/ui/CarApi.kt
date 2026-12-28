@@ -178,17 +178,19 @@ object CarModels {
     const val RANK_CODE = 2       // 云端车型码精确命中
     const val RANK_MANUAL = 3     // 用户在「我的 → 外观」里手动选过
 
+    // 车系名以长安官网 car_model_json.js 的 car_model_code 为准（C211-3=逸动PLUS、C589=逸达、
+    // S202MCA=UNI-T、S203-3=第三代CS55PLUS、S311-3(2)=CS75PLUS智慧冠军版、CD569=UNI-K、C281=UNI-V高能版）
     val all = listOf(
-        CarModel("c211", "C211", "C211.glb", "逸动 / UNI 轿车", "fuel", listOf("逸动", "EADO")),
+        CarModel("c211", "C211", "C211.glb", "逸动 PLUS", "fuel", listOf("逸动 PLUS", "逸动", "EADO PLUS", "EADO")),
         CarModel("c281", "C281", "C281.glb", "UNI-V", "fuel", listOf("UNI-V", "UNIV"), listOf("SC7154")),
-        CarModel("c281_p", "C281 P", "C281_P.glb", "UNI-V iDD", "phev", listOf("UNI-V iDD", "UNI-V 智电", "UNIV iDD")),
-        CarModel("c589", "C589", "C589.glb", "逸动 PLUS", "fuel", listOf("逸动 PLUS", "EADO PLUS")),
+        CarModel("c281_p", "C281 P", "C281_P.glb", "UNI-V 插混", "phev", listOf("UNI-V iDD", "UNI-V 智电", "UNIV iDD")),
+        CarModel("c589", "C589", "C589.glb", "逸达", "fuel", listOf("逸达", "第三代逸动", "YIDA")),
         CarModel("cd569", "CD569", "CD569.glb", "UNI-K", "fuel", listOf("UNI-K", "UNIK")),
-        CarModel("s202", "S202", "S202.glb", "CS75 PLUS", "fuel", listOf("CS75 PLUS", "CS75PLUS")),
-        CarModel("s203", "S203", "S203.glb", "CS55 PLUS", "fuel", listOf("CS55 PLUS", "CS55PLUS")),
-        CarModel("s311", "S311", "S311.glb", "CS35 PLUS", "fuel", listOf("CS35 PLUS", "CS35PLUS")),
-        CarModel("s311_p", "S311 P", "S311_P.glb", "CS35 PLUS 混动", "phev", listOf("CS35 PLUS 混动", "CS35 PLUS 蓝鲸")),
-        CarModel("s311mca", "S311MCA", "S311MCA.glb", "CS35 PLUS 改款", "fuel", listOf("CS35 PLUS 改款", "CS35 PLUS 冠军")),
+        CarModel("s202", "S202", "S202.glb", "UNI-T", "fuel", listOf("UNI-T", "UNIT", "UNI-T 运动版")),
+        CarModel("s203", "S203", "S203.glb", "CS55 PLUS", "fuel", listOf("CS55 PLUS", "CS55PLUS", "第三代CS55PLUS")),
+        CarModel("s311", "S311", "S311.glb", "CS75 PLUS", "fuel", listOf("CS75 PLUS", "CS75PLUS", "CS75PLUS 冠军版")),
+        CarModel("s311_p", "S311 P", "S311_P.glb", "CS75 PLUS 插混", "phev", listOf("CS75 PLUS 插混", "CS75PLUS PHEV")),
+        CarModel("s311mca", "S311MCA", "S311MCA.glb", "CS75 PLUS 智慧冠军版", "fuel", listOf("CS75 PLUS 智慧冠军版", "CS75PLUS 冠军版")),
         CarModel("v301", "V301", null, "欧尚 A800", "fuel", listOf("欧尚 A800", "A800"))
     )
 

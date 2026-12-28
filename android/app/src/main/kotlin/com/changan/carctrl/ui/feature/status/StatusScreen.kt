@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -182,9 +183,13 @@ fun StatusPage(onOpenLogin: () -> Unit = {}) {
                     .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // 副标题只显示车辆昵称 + 能源类型；不再显示车型名，且两者同字号
                 Text(
-                    model.name, fontSize = 11.5.sp, fontWeight = FontWeight.Medium,
-                    color = if (dark) SxTokens.glassLabelDark else SxTokens.glassLabelLight
+                    SxPrefs.carNick(ctx), fontSize = 10.sp,
+                    color = if (dark) SxTokens.glassLabelDark else SxTokens.glassLabelLight,
+                    maxLines = 1,
+                    modifier = Modifier.widthIn(max = 118.dp),
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
                 Text(
                     "  ·  ${model.powerLabel}", fontSize = 10.sp,

@@ -45,6 +45,16 @@ object SxPrefs {
             .putString("plate", s.trim().take(8)).apply()
     }
 
+    /**
+     * 车辆昵称：原生层从云端车辆列表取 `carName` / `nickName`，统一写进 carctrl 这份 SP，
+     * 桌面卡片也读同一个键，保证卡片和车况页显示一致。取不到就用中性名，不拿车型名顶替。
+     */
+    fun carNick(ctx: Context): String {
+        val n = ctx.getSharedPreferences("carctrl", Context.MODE_PRIVATE)
+            .getString("carName", "").orEmpty().trim()
+        return n.ifEmpty { "我的爱车" }
+    }
+
     /** 控车码：车主在车机或客户端设置的 4~6 位数字，云端控车时随指令一起校验 */
     fun pin(ctx: Context): String =
         ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).getString("pin", "").orEmpty()
