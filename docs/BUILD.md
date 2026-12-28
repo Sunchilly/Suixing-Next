@@ -41,22 +41,22 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot'
 
 唯一出处是 `android/app/build.gradle.kts` 的 `versionCode` / `versionName`。
 
-- 无大功能变动不升主次版本，只加修订号（5.3.0 → 5.3.1）。
+- 无大功能变动不升主次版本，只加修订号（5.3.1 → 5.3.2 → 5.3.3）。
 - `versionCode` 必须严格递增，否则覆盖安装会「版本倒退」被系统拒绝。
 - 应用内「我的」页显示的版本号读的就是这里，改完必须重装确认。
 
 ## 4. 发布一条命令
 
 ```powershell
-pwsh -File tools\publish.ps1 -VerName 5.3.1 -VerCode 322
+pwsh -File tools\publish.ps1 -VerName 5.3.3 -VerCode 324
 ```
 
-脚本不构建、不归档 APK，按顺序做：校验 CHANGELOG 顶部有对应版本条目 → 校验 `dist\Suixing-UNI-V-5.3.1.apk` 已存在 → `git add/commit` → `tag -f -a v5.3.1` → 推送 `origin`（tag 允许覆盖同名）；`-VerCode` 为兼容保留参数，不参与脚本逻辑。
+脚本不构建、不归档 APK，按顺序做：读 `build.gradle.kts` 的 `versionCode` / `versionName` 并与入参交叉校验（不一致直接报错）→ 校验 CHANGELOG 顶部有对应版本条目 → 定位 `dist\Suixing-UNI-V-<版本>.apk` 并现算字节数与 sha256 → 按 GitHub API 拉同名 tag 资产比对 `size` 与 `digest`（远端还没有 Release 时视为首次发版跳过）→ 由 CHANGELOG 条目提取发布说明 → 调 `tools/update-manifest.ps1 -Write` 生成 `update/update.json` 并回读校验 → `git add/commit` → `tag -f -a v<版本>` → 带重试推送 `origin`。首次发版用 `-SkipAssetCheck`；只核对线上资产与本地包是否一致用 `-CheckAssetOnly`。
 
 发布前必须先在 `CHANGELOG.md` 顶部写好：
 
 ```markdown
-## v5.3.1（versionCode 322，一句话标题）
+## v5.3.3（versionCode 324，一句话标题）
 ```
 
 ### 4.1 云端发布（GitHub Actions）
@@ -64,11 +64,11 @@ pwsh -File tools\publish.ps1 -VerName 5.3.1 -VerCode 322
 tag push 只触发编译与产物上传，不会创建 Release、也不会回填 `update/update.json`：
 
 ```powershell
-git tag -a v5.3.1 -m "随行 v5.3.1"
-git push origin v5.3.1
+git tag -a v5.3.3 -m "随行 v5.3.3"
+git push origin v5.3.3
 ```
 
-tag push 时 `.github/workflows/android-release.yml` 依次执行：装 SDK 组件（`platforms;android-37.0` / `build-tools;37.0.0` / NDK / CMake）→ 从 Secrets 解码签名证书与口令到 `local/signing/` → `prepare-assets.ps1` → 编译 Release → 归档改名 `Suixing-UNI-V-5.3.1.apk` → 上传 Actions 产物 → 清理签名材料。建 Release 与回填 `update/update.json`（`versionCode/sizeBytes/sha256/apkUrl`）并提交回 `main` 仅 `workflow_dispatch` 且填 `tag` 时执行。
+tag push 时 `.github/workflows/android-release.yml` 依次执行：装 SDK 组件（`platforms;android-37.0` / `build-tools;37.0.0` / NDK / CMake）→ 从 Secrets 解码签名证书与口令到 `local/signing/` → `prepare-assets.ps1` → 编译 Release → 归档改名 `Suixing-UNI-V-5.3.3.apk` → 上传 Actions 产物 → 清理签名材料。建 Release 与回填 `update/update.json`（`versionCode/sizeBytes/sha256/apkUrl`）并提交回 `main` 仅 `workflow_dispatch` 且填 `tag` 时执行。
 
 仓库 Secrets 只有四个，都由维护者在本机 `gh secret set` 写入，任何人（包括 fork PR）读不到：
 
@@ -95,7 +95,7 @@ pwsh -File tools\sdd-check.ps1
 ## 6. 真机安装与日志
 
 ```powershell
-adb install -r dist\Suixing-UNI-V-5.3.1.apk
+adb install -r dist\Suixing-UNI-V-5.3.3.apk
 adb shell am start -n com.changan.carctrl/.ui.NativeMainActivity
 adb logcat -c; adb logcat | Select-String 'sxgl|sxgltf|sxphoto|CarWidget|CarCtrl'
 ```

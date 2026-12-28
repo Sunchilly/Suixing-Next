@@ -1,9 +1,9 @@
 # 用构建产物直接生成 update/update.json，避免手填 sizeBytes / sha256 与线上资产对不上。
 #
 # 用法（只打印，不落盘）：
-#   pwsh -File tools\update-manifest.ps1 -Apk dist\Suixing-UNI-V-5.3.1.apk
+#   pwsh -File tools\update-manifest.ps1 -Apk dist\Suixing-UNI-V-5.3.3.apk
 # 写入（发版后执行，务必先确认 APK 就是刚上传的那一个）：
-#   pwsh -File tools\update-manifest.ps1 -Apk dist\Suixing-UNI-V-5.3.1.apk -NotesFile notes.txt -Write
+#   pwsh -File tools\update-manifest.ps1 -Apk dist\Suixing-UNI-V-5.3.3.apk -NotesFile notes.txt -Write
 #
 # -NotesFile 每行一条更新公告；不传则沿用仓库里现有的 notes。
 

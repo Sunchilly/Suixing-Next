@@ -1,8 +1,8 @@
 # 随行 · 长安 UNI-V 数字钥匙
 
-> **状态：按需更新。** 当前版本 v5.3.1，仓库可读、可自建；不接 PR，问题走应用内「意见反馈」（免登录，直达 Issues），回复尽力而为。
+> **状态：按需更新。** 当前版本 v5.3.3，仓库可读、可自建；不接 PR，问题走应用内「意见反馈」（免登录，直达 Issues），回复尽力而为。
 
-![version](https://img.shields.io/badge/version-5.3.1-0A84FF)
+![version](https://img.shields.io/badge/version-5.3.3-0A84FF)
 ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84)
 ![license](https://img.shields.io/badge/license-MIT-77818F)
 
@@ -10,7 +10,7 @@
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | **v5.3.1**（versionCode 322） |
+| 当前版本 | **v5.3.3**（versionCode 324） |
 | 应用显示名 | 随行 |
 | 包名 | `com.changan.carctrl`（长期不变 —— 覆盖安装才不丢登录态与本机数字钥匙） |
 | 界面 | Kotlin + Jetpack Compose（无 WebView、无 H5 承载） |
@@ -52,17 +52,17 @@
 | 模块 | 能力 |
 |---|---|
 | **车况** | 续航与油量（升 + 百分比 + 按油箱容量换算满油续航）、里程、胎压俯视四轮、门窗/灯光/引擎/后备箱开合、座舱气候、体检评分、充电状态（混动）、3D 车模实时联动 |
-| **控车** | 车门、车窗、尾门、灯光、鸣笛寻车、空调全协议（自动/制冷/制热/通风 + 18–32 ℃ + 1–8 档风量）；指令 RSA-OAEP 加密下发，按车辆能力码过滤；蓝牙链路带双层硬超时——纯建链路径总上限 **36s**（含定向唤醒、认证；其中单次连接回调 20s、首次尝试 6s、重试 4s），控车指令总上限 **25s** |
+| **控车** | 车门、车窗、尾门、灯光、鸣笛寻车、空调全协议（自动/制冷/制热/通风 + 18–32 ℃ + 1–8 档风量）；指令 RSA-OAEP 加密下发；按钮由车辆档案的能力位决定——配置里没有或为 0 的功能不显示，只有解锁 / 闭锁 / 开窗 / 关窗 / 寻车在配置缺失时保底显示；蓝牙链路带双层硬超时——纯建链路径总上限 **36s**（含定向唤醒、认证；其中单次连接回调 20s、首次尝试 6s、重试 4s），控车指令总上限 **25s** |
 | **双通道路由** | 卡片头部一键切换「近场控车（蓝牙直连）/ 远程控车（云端网关）」；近场模式只显示蓝牙支持的 7 条指令，断链按 3s→30s 退避重连 |
 | **数字钥匙** | 云端自助签发 / 认领 / 下载，Keystore AES-GCM 落盘，纯 Java 协议栈；按已填地址直连，不做扫描发现；近车自动解锁 / 离车自动上锁，下发前先读车端锁状态去重 |
 | **3D 车模** | 按车型码自动匹配 10 款 GLB；自研 glTF 解析 + GL 渲染，玻璃随升降变化、车牌按真牌比例贴合、车漆可选、后视镜随锁车折合、拖拽不带动页面滚动 |
-| **服务** | 底栏四页之一，内含「轨迹 / 维保 / 拍照 / 相册」四段：官方行程与里程油耗汇总、云端体检与保养进度、车外 `photograph` 与车内 `InCarPhoto` 下发、远程照片浏览（车外 / 车内分段，多页聚合单次最多 1000 条，按任务分组、按日期归类，组内 2×2 方位格，缺位显示「未拍」，支持手动刷新与大图预览） |
+| **服务** | 底栏四页之一，内含「轨迹 / 维保 / 拍照」三段，相册并入「拍照」同屏：官方行程与里程油耗汇总、云端体检与保养进度、车外 `photograph` 与车内 `InCarPhoto` 下发、远程照片浏览（车外 / 车内分段，多页聚合单次最多 1000 条，按任务分组、按日期归类，组内 2×2 方位格，缺位显示「未拍」，支持手动刷新与大图预览） |
 | **桌面小组件** | 四套尺寸（车况与车控大卡 / 快捷迷你 / 四键横条 / 空调温度）；标准 AppWidget，任意桌面可加可缩放，点击即下发指令、不跳应用；15 分钟心跳，待机后仍刷新 |
-| **应用内更新** | 读 [`update/update.json`](./update/update.json) 比对版本，下载后校验 SHA-256 再交系统安装器；启动静默检查（六小时节流），「我的 → 关于」可手动检查 |
+| **应用内更新** | 读 [`update/update.json`](./update/update.json) 比对版本：六源并行、单源 3 秒超时，有新版本即返回、无新版本最多复核 1.2 秒；下载带断点续传与多镜像兜底，装前严格校验体积与 SHA-256；启动静默检查（六小时节流），「我的 → 关于」可手动检查 |
 
 **能力边界汇总**
 
-- ✅ 远程控车（云端通道 14 条指令）
+- ✅ 远程控车（云端通道 14 条指令，按钮按本车能力位显隐）
 - ✅ 近场控车（蓝牙直连 7 条：解锁 / 上锁 / 降窗 / 升窗 / 寻车 / 开尾门 / 关尾门）
 - ✅ 数字钥匙签发、下载、导入、近车自动解锁、离车自动上锁
 - ⚙️ 车内一键启动：走「实体钥匙留车内」这条路，见页首说明
@@ -153,13 +153,13 @@ adb install -r android\app\build\outputs\apk\release\app-release.apk
 
 签名口令不在源码里：本地放 `local/signing/keystore.properties`（`storeFile / storePassword / keyAlias / keyPassword`），也可以改用环境变量 `SX_STORE_PASSWORD`、`SX_KEY_PASSWORD`、`SX_KEY_ALIAS`、`SX_KEYSTORE`。
 
-发布一条命令走完「校验 CHANGELOG 与已归档 APK → 提交 → 覆盖同名 tag → 推送」：
+发布一条命令走完「读源码版本号并交叉校验 → 校验 CHANGELOG 与已归档 APK → 由包现算体积与校验值生成更新清单 → 校验同名 tag 资产 → 提交 → 覆盖同名 tag → 推送」：
 
 ```powershell
-pwsh -File tools\publish.ps1 -VerName 5.3.1 -VerCode 322
+pwsh -File tools\publish.ps1 -VerName 5.3.3 -VerCode 324
 ```
 
-`-VerCode` 为兼容保留参数，不参与脚本逻辑；脚本不构建、不归档 APK，只校验 CHANGELOG 顶部条目与 `dist\Suixing-UNI-V-5.3.1.apk` 已存在后提交、覆盖同名 tag 并推送。
+脚本不构建、不归档 APK：版本号唯一来源是 `android/app/build.gradle.kts`，`-VerName` / `-VerCode` 只用于交叉校验（不一致直接报错）；`update/update.json` 的 `versionCode` / `sizeBytes` / `sha256` 全部由 `dist\Suixing-UNI-V-<版本>.apk` 现算，写完回读比对。远端已有同名 tag 资产时会比对字节数与 `sha256`，不一致即中止并提示「本地这个包不是线上那个文件」。首次发版还没有远端资产时加 `-SkipAssetCheck`；只想核对线上资产与本地包是否一致时用 `-CheckAssetOnly`。
 
 GitHub Actions 由 tag push 触发时仅编译、用维护者证书签名、改名并上传 Actions 产物，不会创建 Release、也不会回填 `update/update.json`。建 Release 与回填 `update/update.json` 仅手动触发（Actions → Android Release → Run workflow，填写 `tag`）时执行，这是正式发布路径；证书与口令只存在于仓库 Secrets（`KEYSTORE_BASE64` / `STORE_PASSWORD` / `KEY_PASSWORD` / `APPKEYS_JSON`），构建机用完即销毁，日志与产物都不含密匙。
 
