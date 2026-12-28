@@ -17,10 +17,12 @@ import java.security.SecureRandom;
 import java.security.spec.MGF1ParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import javax.crypto.Cipher;
@@ -494,17 +496,6 @@ public class ApiBridge {
                 SxLog.i(TAG, "repairUid uidLen=" + got.length());
                 return new JSONObject().put("ok", !got.isEmpty()).put("uidLen", got.length()).toString();
             }
-            case "dkDump": {
-                JSONObject o = new JSONObject();
-                for (int i = 0; i < 90; i++) {
-                    try {
-                        String s = io.github.aw1y2z.changan.data.DkCore.INSTANCE.str(i);
-                        o.put("s" + i, s == null ? "" : s);
-                        SxLog.i("dkDump", i + " => " + s);
-                    } catch (Throwable ignored) { SxLog.quiet("ApiBridge", ignored); }
-                }
-                return o.toString();
-            }
             case "appInfo": {
                 // 版本号以 APK 为准，前端不再写死，避免显示与实际包不一致
                 String vn = "";
@@ -934,11 +925,16 @@ public class ApiBridge {
                 // 同一条响应里的 json 是车辆功能配置（#能力位 -> 0/1），按 VIN 存一份做界面能力判定
                 String cfg = cfgOf(o);
                 if (!v.isEmpty() && !cfg.isEmpty()) ed.putString("cfg_" + v, cfg);
+                // belong 区分自有车与他人/共享车（官方以 "other" 标记），决定按钮是否可下发
+                String bg = firstNonEmpty(o, "belong");
+                if (!v.isEmpty() && !bg.isEmpty()) ed.putString("belong_" + v, bg);
             }
             String curFc = funCodeOf(c);
             if (!curFc.isEmpty()) ed.putString("funCode", curFc);
             String curCfg = cfgOf(c);
             if (!curCfg.isEmpty()) ed.putString("cfg", curCfg);
+            String curBg = firstNonEmpty(c, "belong");
+            if (!curBg.isEmpty()) ed.putString("belong", curBg);
             ed.apply();
             sp.edit().putString("cars", r.toString()).apply();
         }
@@ -1110,6 +1106,9 @@ public class ApiBridge {
             }
         }
         walk(d, cmds);
+        // 指令有效性：同一条返回里 valid=false 的指令（未开通/不适用）单独收一份，界面置灰而不是直接藏掉
+        Set<String> invalid = new java.util.HashSet<>();
+        walkInvalid(d, invalid);
         // 车辆功能配置（#能力位 0/1）：优先当前车缓存，缺失时按 VIN 取；仍为空则从车辆列表补一次
         String cfg = sp.getString("cfg", "");
         if (cfg.isEmpty()) {
@@ -1129,11 +1128,53 @@ public class ApiBridge {
         out.put("code", r.opt("code"));
         out.put("msg", r.opt("msg"));
         out.put("cmds", cmds);
+        out.put("invalid", new JSONArray(invalid));
+        // 车辆归属：自有车可下发，他人/共享车（belong=other）只读，避免替车主控车
+        String belong = sp.getString("belong", "");
+        if (belong.isEmpty()) {
+            String vin = sp.getString("vin", "");
+            if (!vin.isEmpty()) belong = sp.getString("belong_" + vin, "");
+        }
+        boolean shared = "other".equalsIgnoreCase(belong.trim());
+        out.put("belong", belong);
+        out.put("perm", shared ? "shared" : "owner");
         JSONObject caps = capsOf(cfg);
         out.put("caps", caps);
         SxLog.i(TAG, "capabilities => cmds=" + cmds.length() + " caps=" + caps.length()
-                + " cfgLen=" + cfg.length());
+                + " invalid=" + invalid.size() + " belong=" + belong + " cfgLen=" + cfg.length());
         return out;
+    }
+
+    /**
+     * 收集「看得见但点不了」的指令：同一层里带 cmd/command/action 字段且 valid 显式为假。
+     * 只认显式 valid，缺失 valid 的条目视为有效，避免把正常指令误置灰。
+     */
+    private static void walkInvalid(Object o, Set<String> bad) {
+        if (o instanceof JSONObject) {
+            JSONObject j = (JSONObject) o;
+            String cmd = "";
+            Iterator<String> it = j.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                if (k.startsWith("#")) continue;
+                if (k.toLowerCase().matches(".*(cmd|command|action).*") && j.opt(k) instanceof String && cmd.isEmpty()) {
+                    cmd = ((String) j.opt(k)).trim();
+                }
+            }
+            if (!cmd.isEmpty() && j.has("valid")) {
+                Object v = j.opt("valid");
+                boolean ok = v instanceof Boolean ? ((Boolean) v) : "true".equalsIgnoreCase(String.valueOf(v));
+                if (!ok) bad.add(cmd);
+            }
+            Iterator<String> it2 = j.keys();
+            while (it2.hasNext()) {
+                Object v = j.opt(it2.next());
+                if (v instanceof JSONObject || v instanceof JSONArray) walkInvalid(v, bad);
+            }
+        } else if (o instanceof JSONArray) {
+            JSONArray a = (JSONArray) o;
+            for (int i = 0; i < a.length(); i++) walkInvalid(a.opt(i), bad);
+        }
     }
 
     /** 解析一段车辆功能配置文本（车辆列表里的 json 字段原文），只回能力位，不落盘 */

@@ -88,42 +88,52 @@ object SxUpdater {
         ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "-"
     }.getOrDefault("-")
 
-    /** 拉清单并解析；阻塞调用，请放在 IO 线程。多源全取，取 versionCode 最大者（CDN 缓存可能导致某源滞后） */
+    /**
+     * 拉清单并解析；阻塞调用，请放在 IO 线程。
+     * 多源并行竞速、单源 6 秒超时、整体 8 秒封顶：任一源可用即可出结果，取 versionCode 最大者
+     * （CDN 缓存可能让某源滞后）；全部失败才报错。
+     */
     fun check(ctx: Context): Result {
-        var lastErr = "网络不可用"
-        var okCount = 0
-        var best: Info? = null
+        val infos = java.util.Collections.synchronizedList(ArrayList<Info>())
+        val errs = java.util.Collections.synchronizedList(ArrayList<String>())
+        val latch = java.util.concurrent.CountDownLatch(MANIFEST_URLS.size)
         for (u in MANIFEST_URLS) {
-            try {
-                val txt = httpGet(u, 20000)
-                val j = JSONObject(txt)
-                val vc = j.optInt("versionCode", 0)
-                if (vc <= 0) {
-                    lastErr = "清单缺少 versionCode"
-                    continue
+            Thread {
+                try {
+                    val info = parseInfo(httpGet(u, 6000))
+                    infos.add(info)
+                    SxLog.i(TAG, "check ok src=$u vc=${info.versionCode} name=${info.versionName}")
+                } catch (e: Exception) {
+                    val m = e.message ?: e.javaClass.simpleName
+                    errs.add(m)
+                    SxLog.w(TAG, "check fail src=$u : $m")
+                } finally {
+                    latch.countDown()
                 }
-                val notes = ArrayList<String>()
-                val arr = j.optJSONArray("notes") ?: JSONArray()
-                for (i in 0 until arr.length()) notes.add(arr.optString(i))
-                val info = Info(
-                    versionCode = vc,
-                    versionName = j.optString("versionName", "v$vc"),
-                    apkUrl = j.optString("apkUrl", ""),
-                    sizeBytes = j.optLong("sizeBytes", 0L),
-                    sha256 = j.optString("sha256", "").lowercase(),
-                    notes = notes,
-                    pageUrl = j.optString("pageUrl", "https://github.com/$OWNER/$REPO/releases")
-                )
-                okCount++
-                SxLog.i(TAG, "check ok src=$u vc=$vc name=${info.versionName} size=${info.sizeBytes}")
-                if (best == null || info.versionCode > best!!.versionCode) best = info
-            } catch (e: Exception) {
-                lastErr = e.message ?: e.javaClass.simpleName
-                SxLog.w(TAG, "check fail src=$u : $lastErr")
-            }
+            }.apply { isDaemon = true; name = "sx-update"; start() }
         }
-        if (okCount == 0) return Result(false, null, lastErr)
+        latch.await(8, java.util.concurrent.TimeUnit.SECONDS)
+        val best = infos.maxByOrNull { it.versionCode }
+            ?: return Result(false, null, errs.firstOrNull() ?: "网络不可用")
         return Result(true, best, "")
+    }
+
+    private fun parseInfo(txt: String): Info {
+        val j = JSONObject(txt)
+        val vc = j.optInt("versionCode", 0)
+        require(vc > 0) { "清单缺少 versionCode" }
+        val notes = ArrayList<String>()
+        val arr = j.optJSONArray("notes") ?: JSONArray()
+        for (i in 0 until arr.length()) notes.add(arr.optString(i))
+        return Info(
+            versionCode = vc,
+            versionName = j.optString("versionName", "v$vc"),
+            apkUrl = j.optString("apkUrl", ""),
+            sizeBytes = j.optLong("sizeBytes", 0L),
+            sha256 = j.optString("sha256", "").lowercase(),
+            notes = notes,
+            pageUrl = j.optString("pageUrl", "https://github.com/$OWNER/$REPO/releases")
+        )
     }
 
     fun isNewer(ctx: Context, info: Info): Boolean = info.versionCode > currentCode(ctx)

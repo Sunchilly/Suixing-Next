@@ -163,22 +163,24 @@ internal fun fmtBleDist(m: Double): String = when {
 /* ============================ 远程照片 ============================ */
 
 @Composable
-internal fun CmdButton(c: Cmd, busy: Boolean, modifier: Modifier, onClick: () -> Unit) {
+internal fun CmdButton(c: Cmd, busy: Boolean, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val canTap = enabled && !busy
     Box(
         modifier.clip(RoundedCornerShape(SxTokens.radiusSmall))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .clickable(enabled = !busy) { onClick() }
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (enabled) 0.5f else 0.22f))
+            .clickable(enabled = canTap) { onClick() }
             .padding(vertical = 14.dp)
     ) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 c.label, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                color = if (busy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                color = if (busy || !enabled) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.onSurface
             )
             if (busy) Text("下发中…", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         // 需二次确认的指令用右上角小点标记，点下时弹确认框；不在按钮里塞第二行文字
-        if (c.warn && !busy) {
+        if (c.warn && !busy && enabled) {
             Box(
                 Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 9.dp)
                     .size(5.dp)

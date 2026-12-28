@@ -91,10 +91,21 @@ fun ControlPage(
     var reload by remember { mutableStateOf(0) }
     var capsDlg by remember { mutableStateOf(false) }
     var capsTxt by remember { mutableStateOf("") }
+    // 共享车只读 + 未开通指令置灰：两道闸都在 capabilities 里一次带回来
+    var shared by remember { mutableStateOf(false) }
+    var invalid by remember { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(reload) {
         val r = runCatching { CarApi.capabilities(ctx) }.getOrNull()
         caps = r?.optJSONObject("caps")
         preview = r?.optBoolean("preview", false) ?: false
+        shared = r?.optString("perm", "owner") == "shared"
+        val arr = r?.optJSONArray("invalid")
+        val bad = HashSet<String>()
+        if (arr != null) for (i in 0 until arr.length()) {
+            val s = arr.optString(i, "").trim()
+            if (s.isNotEmpty()) bad.add(s)
+        }
+        invalid = bad
     }
 
     val runCmd: (Cmd) -> Unit = { c ->
@@ -131,6 +142,13 @@ fun ControlPage(
                 ChannelPill(mode, onSwitchMode)
             }
             Spacer(Modifier.height(14.dp))
+            if (shared) {
+                Text(
+                    "共享车辆 · 仅可查看车况，控车已锁定",
+                    fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+            }
             // 能力位过滤：一台车摆哪些按钮完全由车辆功能配置决定，换账号/换车自动跟着变
             val groups = CapCatalog.grouped(caps, mode == "ble")
             val hidden = CapCatalog.deniedCount(caps, mode == "ble")
@@ -156,8 +174,11 @@ fun ControlPage(
                 nodes.map { CapCatalog.toCmd(it) }.chunked(3).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { c ->
-                            CmdButton(c, busy == c.id, Modifier.weight(1f)) {
-                                if (c.warn) pending = c else runCmd(c)
+                            val lock = shared || c.cmd in invalid
+                            CmdButton(c, busy == c.id, Modifier.weight(1f), enabled = !lock) {
+                                if (lock) {
+                                    toast(ctx, if (shared) "共享车辆不可控车" else "${c.label}未开通")
+                                } else if (c.warn) pending = c else runCmd(c)
                             }
                         }
                         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
