@@ -278,7 +278,7 @@ public class ApiBridge {
         return all;
     }
     // ---------- RSA-OAEP(SHA-256, MGF1-SHA256) ----------
-    private static String encryptCmd(JSONObject plain, String publicKeyBase64) throws Exception {
+    private static String encryptText(String plain, String publicKeyBase64) throws Exception {
         String b64 = publicKeyBase64.replaceAll("\\s", "")
             .replace("-----BEGINPUBLICKEY-----", "").replace("-----ENDPUBLICKEY-----", "");
         byte[] der = Base64.getDecoder().decode(b64);
@@ -287,8 +287,12 @@ public class ApiBridge {
         OAEPParameterSpec spec = new OAEPParameterSpec("SHA-256", "MGF1",
             MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT);
         c.init(Cipher.ENCRYPT_MODE, pub, spec);
-        byte[] enc = c.doFinal(plain.toString().getBytes(StandardCharsets.UTF_8));
+        byte[] enc = c.doFinal(plain.getBytes(StandardCharsets.UTF_8));
         return Base64.getEncoder().encodeToString(enc);
+    }
+
+    private static String encryptCmd(JSONObject plain, String publicKeyBase64) throws Exception {
+        return encryptText(plain.toString(), publicKeyBase64);
     }
 
     // ---------- routes ----------
@@ -609,9 +613,38 @@ public class ApiBridge {
         return o;
     }
 
+    /**
+     * 登录验证码下发：与官方登录页同源。
+     * 旧的 /api/sms/sendAuthcode 是绑定车辆/找回密码通道（字段 contact/usage），
+     * 不会给登录交换 stageOne 签发可用验证码；登录链路必须先取 RSA 公钥，
+     * 再用 OAEP-SHA256 加密手机号POST /app2/api/v2/user/login/code。
+     */
     private JSONObject sendCode(JSONObject p) throws Exception {
-        JSONObject f = new JSONObject().put("phone", p.optString("phone", ""));
-        return request(BASE + "/api/sms/sendAuthcode", "POST", form(f));
+        String phone = p.optString("phone", "");
+        if (!phone.matches("1[0-9]{10}")) {
+            return new JSONObject().put("ok", false).put("code", 40000).put("msg", "请输入 11 位手机号");
+        }
+        String deviceToken = android.provider.Settings.Secure.getString(
+            ctx.getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
+        if (deviceToken == null || deviceToken.isEmpty()) {
+            return new JSONObject().put("ok", false).put("code", -1).put("msg", "无法读取设备标识，请重试");
+        }
+        deviceToken = deviceToken.replace("+", "1");
+        JSONObject kr = request(BASE + "/app2/api/v2/security/key?token=" + enc(deviceToken), "GET", null);
+        Object kd = kr.opt("data");
+        String pub = kd instanceof String ? (String) kd
+            : kd instanceof JSONObject ? ((JSONObject) kd).optString("publicKey", "") : "";
+        if (pub.isEmpty()) {
+            return new JSONObject().put("ok", false)
+                .put("code", kr.optInt("code", -1))
+                .put("msg", "获取验证码加密公钥失败，请稍后重试");
+        }
+        String encrypted = encryptText(phone, pub);
+        JSONObject r = request(BASE + "/app2/api/v2/user/login/code", "POST",
+            form(new JSONObject().put("mobile", encrypted).put("token", deviceToken)));
+        SxLog.i(TAG, "sendCode => code=" + r.opt("code") + " success=" + r.optBoolean("success", false)
+                + " msg=" + r.optString("msg", ""));
+        return r;
     }
 
     /** 钥匙通道车控登录（v2）：返回 data.token，SxKey registerSdk 认这个 token。 */
@@ -731,7 +764,7 @@ public class ApiBridge {
 
         // 车辆列表：carId / VIN / funCode 全靠它落盘，进主页就能看车、控车、申请钥匙。
         // 首次登录云端令牌生效有短暂延迟，按预算补拉几次，不能让用户进主页就看到「未获取到车辆 carId」。
-        boolean hasCar = ensureCarId(3, 8000L);
+        boolean hasCar = ensureCarId(6, 15000L);
         out.put("carId", sp.getString("carId", ""));
         out.put("vin", sp.getString("vin", ""));
         String carsRaw = sp.getString("cars", "");
@@ -739,13 +772,18 @@ public class ApiBridge {
             try { out.put("cars", new JSONObject(carsRaw).opt("data")); }
             catch (Exception ignore) { SxLog.quiet(TAG, ignore); }
         }
-        // 首次登录强制唤醒并预拉一次车况：进主页直接是最新数据，而不是旧缓存或报错
+        // 首次登录强制唤醒并预拉一次车况：进主页直接是最新数据，而不是旧缓存或同步态
         if (hasCar) {
-            try { status(new JSONObject().put("wake", true)); }
-            catch (Exception e) { SxLog.w(TAG, "登录后强制刷新车况失败", e); }
+            try {
+                JSONObject st = status(new JSONObject().put("wake", true));
+                out.put("statusOk", st.optBoolean("ok", false));
+            } catch (Exception e) { SxLog.w(TAG, "登录后强制刷新车况失败", e); }
+        } else {
+            out.put("pendingCarId", true);
         }
         out.put("msg", "已登录");
-        SxLog.i(TAG, "loginAll => 主通道通过 hasCar=" + hasCar);
+        SxLog.i(TAG, "loginAll => 主通道通过 hasCar=" + hasCar
+                + " statusOk=" + out.optBoolean("statusOk", false));
         try { out.put("device", deviceSync()); } catch (Exception ignore) { SxLog.quiet(TAG, ignore); }
         return out;
     }

@@ -55,6 +55,7 @@ import com.changan.carctrl.ui.feature.mine.MinePage
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.cos
@@ -173,8 +174,21 @@ fun SxApp() {
                 showLogin = false
                 epoch += 1
                 toast(ctx, "已登录")
-                // 首次登录进主页前强制唤醒并预拉一次车况，避免旧缓存或「车辆信息同步中」停留过久
-                scope.launch(Dispatchers.IO) { runCatching { CarApi.status(ctx, true) } }
+                // 登录成功瞬间强制获取一次车辆信息（carId/VIN/funCode 落盘），
+                // 新令牌在云端偶有短暂同步窗口，按短退避补拉；拿到 carId 后唤醒车况并重建页面刷新。
+                scope.launch(Dispatchers.IO) {
+                    var gotCar = false
+                    for (i in 0 until 6) {
+                        runCatching { CarApi.cars(ctx) }
+                        gotCar = runCatching { CarApi.call(ctx, "state").optString("carId") }
+                            .getOrDefault("").isNotEmpty()
+                        if (gotCar) break
+                        delay(400L * (i + 1))
+                    }
+                    if (gotCar) runCatching { CarApi.status(ctx, true) }
+                    SxLog.i("ApiBridge", "登录后强制同步车辆信息 gotCar=$gotCar")
+                    withContext(Dispatchers.Main) { epoch += 1 }
+                }
             }
         )
         return

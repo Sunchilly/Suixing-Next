@@ -174,11 +174,12 @@ fun LoginPage(onClose: () -> Unit, onLoggedIn: () -> Unit) {
                                         busy = true
                                         val r = call("sendCode", JSONObject().put("phone", phone))
                                         busy = false
-                                        if (r.optInt("code", -1) == 0) {
+                                        if (r.optInt("code", -1) == 0 || r.optBoolean("success", false)) {
                                             countdown = 60
                                             say("验证码已发送，请注意查收", true)
                                         } else {
-                                            say("发送失败：" + jstr(r, "msg", "message", "error"))
+                                            say("发送失败：" + jstr(r, "msg", "message", "error")
+                                                .ifEmpty { "验证码服务暂不可用，请稍后重试" })
                                         }
                                     }
                                 }

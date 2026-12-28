@@ -38,13 +38,16 @@
 
 ## 2. 账号与车辆
 
-### 2.1 发短信验证码
+### 2.1 发短信验证码（登录链路）
+与官方登录页同源，先取 RSA 公钥再加密手机号下发；旧的 `/api/sms/sendAuthcode`（`contact`/`usage`）属于绑定车辆/找回密码通道，不用于登录。
 ```
-POST /api/sms/sendAuthcode
-body: phone=<手机号>
-resp: { code, msg }
+GET  /app2/api/v2/security/key?token=<ANDROID_ID>
+     resp: { code:0, data:"<RSA 公钥 Base64>" }
+POST /app2/api/v2/user/login/code
+     body: mobile=<RSA-OAEP(SHA-256, MGF1-SHA256) 加密的手机号 Base64>&token=<ANDROID_ID>
+     resp: { code:0, success:true, msg }
 ```
-> 同一号码 60 s 内重复请求会被云端拒绝，客户端按 `msg` 原文提示，不自行判断「已下发」。
+> `ANDROID_ID` 中的 `+` 替换为 `1`；同一号码 60 s 内重复请求会被云端拒绝，客户端按 `msg` 原文提示，不自行判断「已下发」。
 
 ### 2.2 登录（手机号 + 验证码）
 ```
