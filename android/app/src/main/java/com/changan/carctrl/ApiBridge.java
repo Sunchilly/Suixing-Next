@@ -952,7 +952,7 @@ public class ApiBridge {
     // 「看得见但点不了」的指令收集见 CapsUtil.walkInvalid
 
     /** 解析一段车辆功能配置文本（车辆列表里的 json 字段原文），只回能力位，不落盘 */
-    private JSONObject capsParse(JSONObject p) {
+    private JSONObject capsParse(JSONObject p) throws Exception {
         String raw = p.optString("json", "").trim();
         if (raw.isEmpty()) {
             Object v = p.opt("json");
@@ -963,7 +963,7 @@ public class ApiBridge {
     }
 
     /** 存/清无硬件预览用的车辆功能配置：json 传空串即清除 */
-    private JSONObject capsPreview(JSONObject p) {
+    private JSONObject capsPreview(JSONObject p) throws Exception {
         String raw = p.optString("json", "").trim();
         if (raw.isEmpty()) {
             sp.edit().remove("cfg_preview").apply();
@@ -1563,7 +1563,7 @@ public class ApiBridge {
     }
 
     /** 蓝牙扫描/连接是 Android 12+ 的运行时权限，必须由系统弹窗让用户点同意 */
-    private String blePerm() {
+    private String blePerm() throws Exception {
         java.util.List<String> miss = com.changan.carctrl.ble.BlePermissions.missing(ctx);
         if (!miss.isEmpty() && ctx instanceof android.app.Activity) {
             try {
@@ -1575,7 +1575,7 @@ public class ApiBridge {
     }
 
     /** WiFi 省电判据需要定位权限才能读到 WiFi 信号强度（Android 12+ 限制） */
-    private String wifiPerm() {
+    private String wifiPerm() throws Exception {
         boolean granted = ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
                 == android.content.pm.PackageManager.PERMISSION_GRANTED;
         if (!granted && ctx instanceof android.app.Activity) {
