@@ -948,6 +948,12 @@ public class ApiBridge {
     }
 
     private JSONObject status(JSONObject p) throws Exception {
+        // 未登录就是未登录：车况页应提示「请先登录」，不能伪装成「正在同步车辆信息」。
+        // 只有已登录但 carId 尚未落盘时，才走下面的强制补拉与同步态。
+        if (token().isEmpty()) {
+            return new JSONObject().put("ok", false).put("needLogin", true)
+                    .put("error", "请先登录后查看车况");
+        }
         String cid = p.optString("carId", "");
         if (!cid.isEmpty()) { sp.edit().putString("carId", cid).apply(); }
         // 本地没有 carId（例如刚登录、令牌尚未在云端生效）时补拉车辆列表；

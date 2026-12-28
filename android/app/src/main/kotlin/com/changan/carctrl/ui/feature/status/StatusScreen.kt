@@ -233,7 +233,11 @@ fun StatusPage(onOpenLogin: () -> Unit = {}) {
                 Text("正在同步车辆信息…", fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else if (s?.error != null) {
-                Text(s.error, fontSize = 13.sp, color = SxTokens.statusAccent)
+                Text(
+                    s.error, fontSize = 13.sp,
+                    color = if (s.needLogin) MaterialTheme.colorScheme.onSurfaceVariant
+                            else SxTokens.statusAccent
+                )
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = onOpenLogin) { Text("登录") }
             } else {

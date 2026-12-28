@@ -40,7 +40,9 @@ data class CarSnapshot(
     val updatedAt: String = "",
     val error: String? = null,
     /** 首次登录后车辆列表仍在同步：界面只显示中性等待文案，不弹技术报错 */
-    val syncing: Boolean = false
+    val syncing: Boolean = false,
+    /** 未登录或登录态失效：车况页显示「请先登录」入口，不进入车辆同步态 */
+    val needLogin: Boolean = false
 ) {
     val tireWarn: Int get() = tires.count { it.warn }
 }
@@ -52,12 +54,18 @@ object CarData {
     suspend fun load(ctx: Context, wake: Boolean = false): CarSnapshot {
         val root = CarApi.status(ctx, wake)
         if (!root.optBoolean("ok", false)) {
+            if (root.optBoolean("needLogin", false)) {
+                return CarSnapshot(error = "请先登录后查看车况", needLogin = true)
+            }
+            if (root.optBoolean("authExpired", false)) {
+                return CarSnapshot(error = "登录已过期，点下方「登录」继续", needLogin = true)
+            }
+            // 已登录但 carId 尚未同步：中性等待 + 短重试，绝不显示未登录提示
             if (root.optBoolean("pendingCarId", false)) return CarSnapshot(syncing = true)
             val raw = root.optString("error", "")
             val msg = when {
                 raw.contains("carId", true) -> "正在同步车辆信息，请稍候"
                 raw.isNotEmpty() -> raw
-                root.optBoolean("authExpired", false) -> "登录已过期，点下方「登录」继续"
                 else -> "车况获取失败"
             }
             return CarSnapshot(error = msg, syncing = raw.contains("carId", true))
