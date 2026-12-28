@@ -94,10 +94,12 @@ object SxUpdater {
 
     /**
      * 拉清单并解析；阻塞调用，请放在 IO 线程。
-     * 多源并行、单源 3 秒超时，谁先回就用谁（不再等最慢的那个）；全部失败才报错。
+     * 多源并行、单源 3 秒超时：哪个源先给出「比本机新」的清单就直接用；
+     * 若先回来的源显示没有新版本，再多等最多 1.2 秒确认没有更新的源——镜像缓存更新有延迟，
+     * 不能让一份旧清单把新版本挡掉。
      */
     fun check(ctx: Context): Result {
-        val first = java.util.concurrent.LinkedBlockingQueue<Info>()
+        val got = java.util.concurrent.LinkedBlockingQueue<Info>()
         val errs = java.util.Collections.synchronizedList(ArrayList<String>())
         val done = java.util.concurrent.atomic.AtomicInteger(0)
         for (u in MANIFEST_URLS) {
@@ -105,7 +107,7 @@ object SxUpdater {
                 try {
                     val info = parseInfo(httpGet(u, 3000))
                     SxLog.i(TAG, "check ok src=$u vc=${info.versionCode} name=${info.versionName}")
-                    first.offer(info)
+                    got.offer(info)
                 } catch (e: Exception) {
                     errs.add(e.message ?: e.javaClass.simpleName)
                     SxLog.w(TAG, "check fail src=$u : ${e.message ?: e.javaClass.simpleName}")
@@ -114,11 +116,22 @@ object SxUpdater {
                 }
             }.apply { isDaemon = true; name = "sx-update"; start() }
         }
+        val now = currentCode(ctx)
         val deadline = System.currentTimeMillis() + 3500L   // 单源 3 秒，留 0.5 秒收尾
+        val grace = System.currentTimeMillis() + 1200L      // 旧清单的确认窗口
+        var best: Info? = null
         while (System.currentTimeMillis() < deadline) {
-            first.poll(120, java.util.concurrent.TimeUnit.MILLISECONDS)?.let { return Result(true, it, "") }
+            val info = got.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (info != null) {
+                val b = best
+                if (b == null || info.versionCode > b.versionCode) best = info
+            }
+            val cur = best
+            if (cur != null && cur.versionCode > now) return Result(true, cur, "")
             if (done.get() >= MANIFEST_URLS.size) break
+            if (cur != null && System.currentTimeMillis() > grace) break
         }
+        best?.let { return Result(true, it, "") }
         return Result(false, null, errs.firstOrNull() ?: "网络不可用")
     }
 
