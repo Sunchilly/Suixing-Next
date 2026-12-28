@@ -147,8 +147,21 @@ object CarApi {
     suspend fun logout(ctx: Context): JSONObject = call(ctx, "logout")
 }
 
-/** 车型映射：车型映射表 `CarModels.all`，与 `web/3D` 目录的 .glb 车型模型对应（含无可视模型的欧尚 A800） */
-data class CarModel(val key: String, val code: String, val file: String?, val name: String, val power: String) {
+/**
+ * 车型映射：车型映射表 `CarModels.all`，与 `web/3D` 目录的 .glb 车型模型对应（含无可视模型的欧尚 A800）。
+ *
+ * [aliases] 只用于「云端车系名」的写法比对（大写、去空格后做完整包含，取最长命中），
+ * 不参与 VIN 扫描；[notice] 是公告型号（VIN 第 4–8 位常见写法），只填有把握的。
+ */
+data class CarModel(
+    val key: String,
+    val code: String,
+    val file: String?,
+    val name: String,
+    val power: String,
+    val aliases: List<String> = emptyList(),
+    val notice: List<String> = emptyList()
+) {
     val powerLabel: String
         get() = when (power) {
             "phev" -> "插电混动"
@@ -159,47 +172,129 @@ data class CarModel(val key: String, val code: String, val file: String?, val na
 }
 
 object CarModels {
+    /** 判定等级：数字越大越可信。写进本地偏好后，只有更高等级才有资格改写已定的车型 */
+    const val RANK_GUESS = 0      // 公告型号命中或直接兜底
+    const val RANK_SERIES = 1     // 云端车系名命中
+    const val RANK_CODE = 2       // 云端车型码精确命中
+    const val RANK_MANUAL = 3     // 用户在「我的 → 外观」里手动选过
+
     val all = listOf(
-        CarModel("c211", "C211", "C211.glb", "逸动 / UNI 轿车", "fuel"),
-        CarModel("c281", "C281", "C281.glb", "UNI-V", "fuel"),
-        CarModel("c281_p", "C281 P", "C281_P.glb", "UNI-V iDD", "phev"),
-        CarModel("c589", "C589", "C589.glb", "逸动 PLUS", "fuel"),
-        CarModel("cd569", "CD569", "CD569.glb", "UNI-K", "fuel"),
-        CarModel("s202", "S202", "S202.glb", "CS75 PLUS", "fuel"),
-        CarModel("s203", "S203", "S203.glb", "CS55 PLUS", "fuel"),
-        CarModel("s311", "S311", "S311.glb", "CS35 PLUS", "fuel"),
-        CarModel("s311_p", "S311 P", "S311_P.glb", "CS35 PLUS 混动", "phev"),
-        CarModel("s311mca", "S311MCA", "S311MCA.glb", "CS35 PLUS 改款", "fuel"),
-        CarModel("v301", "V301", null, "欧尚 A800", "fuel")
+        CarModel("c211", "C211", "C211.glb", "逸动 / UNI 轿车", "fuel", listOf("逸动", "EADO")),
+        CarModel("c281", "C281", "C281.glb", "UNI-V", "fuel", listOf("UNI-V", "UNIV"), listOf("SC7154")),
+        CarModel("c281_p", "C281 P", "C281_P.glb", "UNI-V iDD", "phev", listOf("UNI-V iDD", "UNI-V 智电", "UNIV iDD")),
+        CarModel("c589", "C589", "C589.glb", "逸动 PLUS", "fuel", listOf("逸动 PLUS", "EADO PLUS")),
+        CarModel("cd569", "CD569", "CD569.glb", "UNI-K", "fuel", listOf("UNI-K", "UNIK")),
+        CarModel("s202", "S202", "S202.glb", "CS75 PLUS", "fuel", listOf("CS75 PLUS", "CS75PLUS")),
+        CarModel("s203", "S203", "S203.glb", "CS55 PLUS", "fuel", listOf("CS55 PLUS", "CS55PLUS")),
+        CarModel("s311", "S311", "S311.glb", "CS35 PLUS", "fuel", listOf("CS35 PLUS", "CS35PLUS")),
+        CarModel("s311_p", "S311 P", "S311_P.glb", "CS35 PLUS 混动", "phev", listOf("CS35 PLUS 混动", "CS35 PLUS 蓝鲸")),
+        CarModel("s311mca", "S311MCA", "S311MCA.glb", "CS35 PLUS 改款", "fuel", listOf("CS35 PLUS 改款", "CS35 PLUS 冠军")),
+        CarModel("v301", "V301", null, "欧尚 A800", "fuel", listOf("欧尚 A800", "A800"))
     )
 
     fun byKey(key: String?): CarModel = all.firstOrNull { it.key == key } ?: all[1]
 
-    /** 按云端 VIN/车型码猜一次默认车模，猜不到就 UNI-V */
-    fun guess(vin: String?, modelCode: String?): CarModel {
-        val src = ((modelCode ?: "") + " " + (vin ?: "")).uppercase()
-        val hit = all.firstOrNull { it.file != null && it.code.replace(" ", "").isNotEmpty() && src.contains(it.code.replace(" ", "")) }
-        return hit ?: all[1]
+    /** 比对用写法：大写、去掉半角与全角空格 */
+    private fun norm(s: String?): String =
+        (s ?: "").uppercase().replace(" ", "").replace("\u3000", "").trim()
+
+    /**
+     * 车型识别，返回「车型 + 可信等级」。
+     *
+     * 顺序固定为：云端车型码精确比对 → 云端车系名比对 → 公告型号 → 兜底 UNI-V。
+     * 早期版本把所有字段拼成一串再对每个代号做子串扫描，VIN 的工厂码或序列号里
+     * 撞上 `S202` 这类片段就会被判成别的车；这里不再对 VIN 全文扫描。
+     */
+    fun guess(vin: String?, modelCode: String?, seriesName: String? = null): Pair<CarModel, Int> {
+        val code = norm(modelCode)
+        if (code.isNotEmpty()) {
+            val exact = all.firstOrNull { it.file != null && norm(it.code) == code }
+                ?: all.firstOrNull {
+                    val c = norm(it.code)
+                    it.file != null && c.isNotEmpty() && code.length > c.length &&
+                        (code.startsWith("$c-") || code.startsWith("$c_") || code.startsWith("$c/"))
+                }
+            if (exact != null) return exact to RANK_CODE
+        }
+
+        val series = norm(seriesName)
+        if (series.isNotEmpty()) {
+            var best: CarModel? = null
+            var bestLen = 0
+            for (m in all) {
+                if (m.file == null) continue
+                for (alias in listOf(m.name) + m.aliases) {
+                    val k = norm(alias)
+                    if (k.length <= bestLen) continue
+                    if (series.contains(k)) {
+                        best = m
+                        bestLen = k.length
+                    }
+                }
+            }
+            if (best != null) return best to RANK_SERIES
+        }
+
+        val v = norm(vin)
+        if (v.isNotEmpty()) {
+            for (m in all) {
+                if (m.file == null) continue
+                for (n in m.notice) {
+                    val k = norm(n)
+                    if (k.isNotEmpty() && v.contains(k)) return m to RANK_GUESS
+                }
+            }
+        }
+        return all[1] to RANK_GUESS
     }
 
     private const val SP = "sx_native_ui"
+    private const val K_MODEL = "car_model"
+    private const val K_RANK = "car_rank"
+    private const val K_MANUAL = "car_manual"
 
     fun selected(ctx: Context): CarModel {
         val sp = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE)
-        return byKey(sp.getString("car_model", null))
+        return byKey(sp.getString(K_MODEL, null))
     }
 
+    /** 手动选车型：只改本地显示的车模，不参与任何控车指令与能力判定 */
     fun select(ctx: Context, m: CarModel) {
-        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit().putString("car_model", m.key).apply()
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit()
+            .putString(K_MODEL, m.key)
+            .putInt(K_RANK, RANK_MANUAL)
+            .putBoolean(K_MANUAL, true)
+            .apply()
     }
 
-    /** 首次拿到车况时按 VIN / 车型码自动定一次车型，之后不再覆盖（用户不需要手选） */
-    fun autoPick(ctx: Context, vin: String?, confCode: String?): CarModel {
+    fun isManual(ctx: Context): Boolean =
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).getBoolean(K_MANUAL, false)
+
+    /** 放开手动锁定：回到按车辆档案自动识别，下次刷新车况时重算 */
+    fun resetAuto(ctx: Context) {
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit()
+            .putBoolean(K_MANUAL, false)
+            .putInt(K_RANK, RANK_GUESS)
+            .apply()
+    }
+
+    /**
+     * 首次拿到车况时定车型；之后只有「更可信的信号」才有资格纠正一次。
+     * 手动选过的不再被自动覆盖。
+     */
+    fun autoPick(ctx: Context, vin: String?, confCode: String?, seriesName: String? = null): CarModel {
         val sp = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE)
-        val cur = sp.getString("car_model", null)
-        if (cur != null) return byKey(cur)
-        val m = guess(vin, confCode)
-        sp.edit().putString("car_model", m.key).apply()
-        return m
+        val cur = sp.getString(K_MODEL, null)
+        if (cur != null && sp.getBoolean(K_MANUAL, false)) return byKey(cur)
+        val (m, rank) = guess(vin, confCode, seriesName)
+        if (cur == null) {
+            sp.edit().putString(K_MODEL, m.key).putInt(K_RANK, rank).apply()
+            return m
+        }
+        if (rank > sp.getInt(K_RANK, RANK_GUESS)) {
+            sp.edit().putString(K_MODEL, m.key).putInt(K_RANK, rank).apply()
+            return m
+        }
+        return byKey(cur)
     }
 }

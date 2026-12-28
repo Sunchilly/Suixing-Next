@@ -74,9 +74,9 @@ class StatusViewModel : ViewModel() {
     private suspend fun load(ctx: Context, wake: Boolean = false) {
         val r = CarData.load(ctx, wake)
         var m = _state.value.model ?: CarModels.selected(ctx)
-        // 车型按 VIN 自动定一次；车牌由云端下发，只做本地缓存
-        if (r.vin.isNotEmpty() || r.confCode.isNotEmpty()) {
-            m = CarModels.autoPick(ctx, r.vin, r.confCode)
+        // 车型按车辆档案自动定；档案信号变可靠时允许纠正一次，手动选过的不覆盖
+        if (r.vin.isNotEmpty() || r.confCode.isNotEmpty() || r.seriesName.isNotEmpty()) {
+            m = CarModels.autoPick(ctx, r.vin, r.confCode, r.seriesName)
         }
         if (!r.plate.isNullOrEmpty()) SxPrefs.setPlate(ctx, r.plate)
         val now = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))

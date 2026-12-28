@@ -47,8 +47,8 @@ android {
         applicationId = "com.changan.carctrl"
         minSdk = 26
         targetSdk = 37
-        versionCode = 324
-        versionName = "5.3.3"
+        versionCode = 325
+        versionName = "5.3.4"
 
         // 调试期可注入的设备标识（32 位十六进制），用于与车厂 App 的标识做同源对照。
         // 留空则一律按本机 ANDROID_ID 现算。值放 local/signing/keystore.properties（不入库）

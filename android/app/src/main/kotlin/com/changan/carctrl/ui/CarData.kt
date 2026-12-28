@@ -37,6 +37,8 @@ data class CarSnapshot(
     val fuelFullKm: Double? = null,
     val vin: String = "",
     val confCode: String = "",
+    /** 云端车系名（如「UNI-K」）：比串在一串里扫 VIN 更可靠，用于车型识别 */
+    val seriesName: String = "",
     val updatedAt: String = "",
     val error: String? = null,
     /** 首次登录后车辆列表仍在同步：界面只显示中性等待文案，不弹技术报错 */
@@ -181,7 +183,8 @@ object CarData {
             fuelPct = pct,
             fuelFullKm = full,
             vin = str(car, "vin"),
-            confCode = str(car, "seriesCode", "confCode", "confId"),
+            confCode = str(car, "seriesCode", "confCode"),
+            seriesName = str(car, "seriesName", "carSeries"),
             updatedAt = str(car, "checkTime", "deviceTime", "terminalTime").let {
                 if (it.length >= 16) it.substring(11, 16) else ""
             }
@@ -231,7 +234,7 @@ object CarData {
      * 避免只剩云端那个粗粒度百分比、和实际剩余升数算出来对不上。
      */
     private fun builtinTank(car: JSONObject): Double? {
-        val code = (str(car, "carConfCode", "seriesCode", "carUniqueCode", "seriesName", "carName")).uppercase()
+        val code = (str(car, "carConfCode", "seriesCode", "carUniqueCode", "seriesName")).uppercase()
         return when {
             // UNI-V 1.5T/2.0T（SC7154 系列）
             code.contains("C281") || code.contains("SC7154") || code.contains("UNI-V") -> 50.0

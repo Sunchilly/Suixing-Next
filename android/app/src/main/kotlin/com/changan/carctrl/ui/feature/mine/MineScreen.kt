@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -63,6 +64,8 @@ fun MinePage(onOpenLogin: () -> Unit) {
     val app = ui.app
     var paint by remember { mutableStateOf(SxPrefs.paint(ctx)) }
     var pickingPaint by remember { mutableStateOf(false) }
+    var model by remember { mutableStateOf(CarModels.selected(ctx)) }
+    var pickingModel by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.start(ctx); vm.ensureUid(ctx) }
 
@@ -163,6 +166,18 @@ fun MinePage(onOpenLogin: () -> Unit) {
         SxCard {
             SxSectionTitle("外观")
             Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth().clickable { pickingModel = true }
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("车模", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    model.name + (if (CarModels.isManual(ctx)) "  ·  手动" else "  ·  自动") + "  ›",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.height(6.dp))
             Row(
                 Modifier.fillMaxWidth().clickable { pickingPaint = true }
                     .padding(vertical = 6.dp),
@@ -293,6 +308,60 @@ fun MinePage(onOpenLogin: () -> Unit) {
                 }
             },
             confirmButton = { TextButton(onClick = { pickingPaint = false }) { Text("关闭") } }
+        )
+    }
+
+    if (pickingModel) {
+        val manual = CarModels.isManual(ctx)
+        AlertDialog(
+            onDismissRequest = { pickingModel = false },
+            title = { Text("车模外观") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        if (manual) "当前为手动指定，按车辆档案自动识别已暂停"
+                        else "按车辆档案自动识别；识别不准时可在这里指定，只影响 3D 显示，不影响控车与钥匙",
+                        fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    CarModels.all.filter { it.file != null }.forEach { m ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable {
+                                    CarModels.select(ctx, m)
+                                    model = m
+                                    pickingModel = false
+                                    toast(ctx, "车模：${m.name}（只改显示，不影响控车）")
+                                }
+                                .padding(vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(m.name, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.weight(1f))
+                            if (model.key == m.key) Text("●", fontSize = 11.sp, color = SxTokens.brand)
+                        }
+                    }
+                    if (manual) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable {
+                                    CarModels.resetAuto(ctx)
+                                    model = CarModels.selected(ctx)
+                                    pickingModel = false
+                                    toast(ctx, "已恢复自动识别，下次刷新车况时重算")
+                                }
+                                .padding(vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("恢复自动识别", fontSize = 13.sp, color = SxTokens.brand)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pickingModel = false }) { Text("关闭") } }
         )
     }
 }
