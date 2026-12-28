@@ -1,17 +1,15 @@
 {
-  "versionCode": 325,
-  "versionName": "5.3.4",
-  "apkUrl": "https://github.com/Sunchilly/Suixing-Key/releases/download/v5.3.4/Suixing-UNI-V-5.3.4.apk",
-  "sizeBytes": 39313184,
-  "sha256": "ca5d49f7f425ffcc92de29519e180f585207c3a8a49731104fef1314ca82abd1",
+  "versionCode": 326,
+  "versionName": "5.3.5",
+  "apkUrl": "https://github.com/Sunchilly/Suixing-Key/releases/download/v5.3.5/Suixing-UNI-V-5.3.5.apk",
+  "sizeBytes": 39313484,
+  "sha256": "e36657a45f92e025fa91ef3ee1928f937b50d9ecb1f8f0006dff2f597128e2aa",
   "pageUrl": "https://github.com/Sunchilly/Suixing-Key/releases",
   "publishedAt": "2026-12-28",
   "notes": [
-    "车型识别改按车辆档案精确判定：先看云端车型码，再看车系名，不再把车型码和 VIN 拼成一串扫描；被误判成别的车型的问题已修正",
-    "「我的 → 外观」新增「车模」，识别不准可以手动指定，只影响 3D 显示，不参与控车与能力位判定",
-    "车模开门方向修正：左右门分别朝车身对应一侧外摆，不再朝车厢里转",
-    "开灯、闪灯、寻车、灯光秀会联动车模车灯，闪灯到点自动回落",
-    "离车自动上锁固定走云端通道，蓝牙已断开时也能正常上锁",
-    "桌面小组件按钮在蓝牙未连接时自动改走云端，点一下就有反应"
+    "车况页车模左上角不再显示车型名，改为显示你自己给车起的昵称，和「燃油」并排、字号一致；桌面卡片与该处显示同一份昵称",
+    "车型名称按官方车型清单重新核对：逸动 PLUS、逸达、UNI-T、CS75 PLUS 冠军版、CS75 PLUS 智慧冠军版、第三代 CS55 PLUS、UNI-V 插混、CS…",
+    "车型识别仍按车辆档案判定，只是备选名称更准确，误判为别的车系的概率随之下降",
+    "车模与车漆、3D 视图、控车通道均与上一版一致，未做任何替换"
   ]
 }
