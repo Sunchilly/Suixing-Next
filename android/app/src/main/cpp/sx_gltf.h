@@ -22,6 +22,7 @@ struct SxPart {
     float mirrorPivot[3] = {0, 0, 0};         // 镜座转轴（模型空间，取 Mirror 节点的世界平移）
     float centroid[3] = {0, 0, 0};            // 顶点质心（模型空间），用来把镜壳/转向灯并进后视镜总成
     float bboxSize[3] = {0, 0, 0};            // 单件包围盒（模型空间），长条饰条靠它挡在镜总成之外
+    bool lamp = false;                       // 车灯件（大灯/日行灯/尾灯/灯罩），车况开灯时由渲染端点亮
 };
 
 struct SxModel {

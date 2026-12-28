@@ -1094,10 +1094,13 @@ public class ApiBridge {
      */
     private JSONObject controlSmart(JSONObject p) throws Exception {
         String cmd = p.optString("cmd", p.optString("type", ""));
+        // cloudOnly：这一条必须走云端（例如离车自动上锁，触发场景就是蓝牙已断），
+        // 直接跳过蓝牙分支，不受「控车通道」偏好影响。
+        final boolean cloudOnly = p.optBoolean("cloudOnly", false);
         // 通道偏好为蓝牙、且该指令支持 BLE 直连时，先走蓝牙钥匙下发。
         // 失败不静默改走云端（那会让用户在不知情下把指令发到网上），而是把失败原因交回页面，
         // 由用户自己决定要不要切到「云端」通道重试；需要自动降级的调用方显式传 allowCloudFallback=true。
-        if ("ble".equalsIgnoreCase(sp.getString("ctrl_mode", "cloud"))
+        if (!cloudOnly && "ble".equalsIgnoreCase(sp.getString("ctrl_mode", "cloud"))
                 && com.changan.carctrl.ble.BleEngine.Command.from(cmd) != null) {
             JSONObject br = BleBridge.exec(ctx, cmd);
             br.put("channel", "ble");

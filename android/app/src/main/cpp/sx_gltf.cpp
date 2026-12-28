@@ -404,6 +404,14 @@ bool loadFromAsset(const std::string& assetPath, SxModel& model) {
             part.mirrorPivot[0] = pose.mirrorPivot[0];
             part.mirrorPivot[1] = pose.mirrorPivot[1];
             part.mirrorPivot[2] = pose.mirrorPivot[2];
+            // 车灯件：材质名里带 Light（大灯/日行灯/示宽灯/尾灯/灯罩），
+            // 但 HightLight_Handle 是高光把手材质，名字里也有 Light，必须排除
+            if (prim.material && prim.material->name) {
+                const std::string mn = prim.material->name;
+                if (mn.find("Light") != std::string::npos && mn.find("HightLight") == std::string::npos) {
+                    part.lamp = true;
+                }
+            }
             // 质心：后视镜总成是按空间范围归拢的（GLB 里 Mirror_Door_FL 节点只有镜片 18 个顶点，
             // 镜壳/转向灯是兄弟件），所以第二遍按"离镜座多近"把它们并进来
             if (vcount > 0) {

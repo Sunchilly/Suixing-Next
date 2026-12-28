@@ -96,4 +96,55 @@ object SxPrefs {
     }
 }
 
+/* ============================ 车灯 ============================ */
+
+/**
+ * 车模车灯状态：控车页把「开灯 / 闪灯 / 灯光秀」发出去之后写这里，
+ * 车况页的 3D 车模按这里的值点亮灯件，两个页面靠 SP 对齐（不需要跨页传引用）。
+ *
+ * 闪灯是一次性动作，只存一个截止时间戳：到点自动灭，不会一直亮着。
+ */
+object SxLights {
+    private const val SP = "sx_native_ui"
+    private const val K_ON = "lamp_on"
+    private const val K_FLASH_UNTIL = "lamp_flash_until"
+
+    /** 当前是否应当点亮 */
+    fun current(ctx: Context): Boolean {
+        val sp = ctx.getSharedPreferences(SP, Context.MODE_PRIVATE)
+        if (System.currentTimeMillis() < sp.getLong(K_FLASH_UNTIL, 0L)) return true
+        return sp.getBoolean(K_ON, false)
+    }
+
+    fun on(ctx: Context) {
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit()
+            .putBoolean(K_ON, true).putLong(K_FLASH_UNTIL, 0L).apply()
+    }
+
+    fun off(ctx: Context) {
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit()
+            .putBoolean(K_ON, false).putLong(K_FLASH_UNTIL, 0L).apply()
+    }
+
+    /** 闪灯：亮 ms 毫秒后自己回来，不改变常亮开关 */
+    fun flash(ctx: Context, ms: Long = 1600L) {
+        ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit()
+            .putLong(K_FLASH_UNTIL, System.currentTimeMillis() + ms).apply()
+    }
+
+    /** 控车指令下发成功后的车模联动；不认识的指令直接忽略 */
+    fun noteCommand(ctx: Context, cmd: String, params: org.json.JSONObject?) {
+        when (cmd) {
+            "FlashLight" -> flash(ctx)
+            // 寻车是鸣笛 + 双闪，给一段稍长的闪烁
+            "RemoteSearchCar" -> flash(ctx, 3200L)
+            "musicLightShow" -> {
+                val p = params ?: org.json.JSONObject()
+                val v = p.optString("openOrClose", p.optString("value", "1"))
+                if (v == "0" || v.equals("off", true)) off(ctx) else on(ctx)
+            }
+        }
+    }
+}
+
 

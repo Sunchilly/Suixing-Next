@@ -156,7 +156,9 @@ public final class WidgetLogic {
                         msg = r.optString("msg", "蓝牙下发失败");
                     }
                 } else {
-                    String raw = new ApiBridge(ctx, 8000).dispatch("control", new JSONObject().put("cmd", cmd));
+                    // 桌面按钮常在车外按，蓝牙大概率没连：允许蓝牙失败后自动走云端，别让用户点了没反应
+                    String raw = new ApiBridge(ctx, 8000).dispatch("control",
+                            new JSONObject().put("cmd", cmd).put("allowCloudFallback", true));
                     JSONObject r = new JSONObject(raw == null ? "{}" : raw);
                     if (r.has("error")) {
                         msg = authHint(r.optString("error", "下发失败"));

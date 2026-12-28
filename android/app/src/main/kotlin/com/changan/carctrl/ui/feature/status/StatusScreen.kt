@@ -113,6 +113,15 @@ fun StatusPage(onOpenLogin: () -> Unit = {}) {
         glView?.setPlate(shownPlate.ifEmpty { null })
     }
 
+    // 车灯：控车页把「开灯/闪灯/灯光秀」发出去后写进本地状态，这里按 250ms 的节奏读回来推给车模。
+    // 闪灯带截止时间，必须轮询，不能只在页面进入时读一次
+    LaunchedEffect(glView) {
+        while (true) {
+            glView?.setLights(SxLights.current(ctx))
+            kotlinx.coroutines.delay(250L)
+        }
+    }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)

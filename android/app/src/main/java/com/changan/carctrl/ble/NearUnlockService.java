@@ -1141,7 +1141,10 @@ public final class NearUnlockService extends Service {
                 return;
             }
             // skipIfLocked：下发最后关口再复核一次实时车况，已落锁直接跳过，杜绝重复下发
-            JSONObject lockReq = new JSONObject().put("cmd", "LockDoor").put("skipIfLocked", true);
+            // cloudOnly：自动上锁的触发条件本身就是「蓝牙已断/已离车」，蓝牙通道必然发不出去，
+            // 所以这条指令固定走云端，不受「控车通道」偏好影响
+            JSONObject lockReq = new JSONObject().put("cmd", "LockDoor").put("skipIfLocked", true)
+                    .put("cloudOnly", true);
             JSONObject raw = new JSONObject(api.dispatch("control", lockReq));
             boolean ok = raw.optBoolean("ok", false) && !raw.optBoolean("timeout", false);
             if (ok) {

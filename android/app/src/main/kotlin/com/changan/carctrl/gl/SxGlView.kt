@@ -29,6 +29,7 @@ class SxGlView(
     @Volatile private var paintColor: Int = initialPaint ?: -1
     @Volatile private var openMask: Int = -1
     @Volatile private var mirrorFolded: Boolean = false
+    @Volatile private var lightsOn: Boolean = false
     @Volatile private var plateText: String? = null
     private var lastX = 0f
     private var lastY = 0f
@@ -89,6 +90,16 @@ class SxGlView(
     }
 
     /**
+     * 车灯：把模型里的大灯/日行灯/尾灯/灯罩整体点亮或熄灭。
+     * 只在控车真的把「开灯/闪灯/灯光秀」发出去之后调用，别拿车况猜测。
+     */
+    fun setLights(on: Boolean) {
+        if (on == lightsOn) return
+        lightsOn = on
+        nativeSetLamp(on)
+    }
+
+    /**
      * 车牌：把号牌画成一张「蓝底白字」的位图，贴到车模前后保险杠的牌照位上。
      * 传 null / 空串就撤掉贴片。
      */
@@ -138,6 +149,7 @@ class SxGlView(
             }
             if (openMask >= 0) nativeSetOpen(openMask)
             if (mirrorFolded) nativeSetMirrorFold(true)
+            if (lightsOn) nativeSetLamp(true)
             // Surface 重建（切页/锁屏）后纹理可能已随上下文重建丢失，重传一次号牌
             plateText?.let { t ->
                 plateText = null
@@ -202,6 +214,7 @@ class SxGlView(
     private external fun nativeSetPaint(r: Float, g: Float, b: Float, on: Boolean)
     private external fun nativeSetOpen(mask: Int)
     private external fun nativeSetMirrorFold(folded: Boolean)
+    private external fun nativeSetLamp(on: Boolean)
     private external fun nativeSetPlatePixels(pixels: IntArray?, w: Int, h: Int)
     private external fun nativeSetBackground(
         cr: Float, cg: Float, cb: Float,

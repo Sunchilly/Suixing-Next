@@ -114,6 +114,8 @@ fun ControlPage(
             val r = CarApi.control(ctx, c.cmd, c.params)
             busy = ""
             val ok = r.optBoolean("ok", false)
+            // 灯类指令下发成功就同步车模：开灯/闪灯/灯光秀能让车况页的 3D 车灯跟着亮
+            if (ok) SxLights.noteCommand(ctx, c.cmd, c.params)
             toast(ctx, if (ok) "${c.label}已下发" else "${c.label}失败：" +
                 jstr(r, "msg", "error").ifEmpty { "车辆未响应" })
         }

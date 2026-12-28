@@ -212,7 +212,7 @@ object CarModels {
                 ?: all.firstOrNull {
                     val c = norm(it.code)
                     it.file != null && c.isNotEmpty() && code.length > c.length &&
-                        (code.startsWith("$c-") || code.startsWith("$c_") || code.startsWith("$c/"))
+                        (code.startsWith("${c}-") || code.startsWith("${c}_") || code.startsWith("${c}/"))
                 }
             if (exact != null) return exact to RANK_CODE
         }

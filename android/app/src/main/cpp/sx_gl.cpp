@@ -29,7 +29,7 @@ EGLConfig g_config = nullptr;
 ANativeWindow* g_window = nullptr;
 
 GLuint g_program = 0;
-GLint uMvp = -1, uModel = -1, uHasTex = -1, uTex = -1, uTint = -1, uPaint = -1;
+GLint uMvp = -1, uModel = -1, uHasTex = -1, uTex = -1, uTint = -1, uPaint = -1, uLamp = -1;
 int g_width = 1, g_height = 1;
 
 SxModel g_model;
@@ -40,6 +40,10 @@ bool g_modelLoaded = false;
 float g_paint[3] = {0.957f, 0.961f, 0.969f};
 bool g_paintOn = false;
 int g_paintVerts = 0;  // 车漆件的顶点总数，用来算面积阈值
+
+// 车灯：开关由 Kotlin 侧（控车下发成功后）推过来，渲染端做一次平滑过渡，避免硬切
+float g_lampTarget = 0.f;
+float g_lampAnim = 0.f;
 
 // 云母磨砂背景（全屏渐变 + 颗粒 + 车底柔影），由 Kotlin 侧按明暗主题给色
 GLuint g_bgProgram = 0;
@@ -182,6 +186,7 @@ uniform sampler2D uTex;
 uniform float uHasTex;
 uniform vec3 uTint;
 uniform float uPaint;
+uniform float uLamp;
 void main() {
     vec3 N = normalize(vN);
     vec3 L1 = normalize(vec3(0.42, 0.86, 0.52));
@@ -199,6 +204,12 @@ void main() {
     col += vec3(0.60, 0.68, 0.80) * spec * 0.38;
     col += vec3(0.66, 0.74, 0.88) * gloss * uPaint * 0.30;
     col += base * uPaint * 0.06;
+    // 车灯件：开灯时叠加一层暖白自发光，灯罩/透镜跟着一起亮，观感接近实车点亮
+    if (uLamp > 0.004) {
+        vec3 lampCol = vec3(1.0, 0.94, 0.80);
+        col += lampCol * uLamp * (0.72 + 0.28 * d1) * (0.35 + 0.65 * (1.0 - abs(N.y)));
+        col = min(col, vec3(1.35));
+    }
     gl_FragColor = vec4(col, 1.0);
 }
 )";
@@ -376,6 +387,7 @@ bool ensureProgram() {
     uTex = glGetUniformLocation(g_program, "uTex");
     uTint = glGetUniformLocation(g_program, "uTint");
     uPaint = glGetUniformLocation(g_program, "uPaint");
+    uLamp = glGetUniformLocation(g_program, "uLamp");
     return true;
 }
 
@@ -646,6 +658,8 @@ Java_com_changan_carctrl_gl_SxGlView_nativeRender(JNIEnv*, jclass, jfloat dtSeco
     }
     // 后视镜折合也用同一套平滑，别锁车瞬间“啪”地合上
     g_mirrorAnim += (g_mirrorTarget - g_mirrorAnim) * std::min(1.f, dtSeconds * 5.f);
+    // 车灯亮灭同样走平滑，闪灯时才不会是硬跳
+    g_lampAnim += (g_lampTarget - g_lampAnim) * std::min(1.f, dtSeconds * 8.f);
 
     GLint aPos = glGetAttribLocation(g_program, "aPos");
     GLint aNrm = glGetAttribLocation(g_program, "aNrm");
@@ -682,6 +696,8 @@ Java_com_changan_carctrl_gl_SxGlView_nativeRender(JNIEnv*, jclass, jfloat dtSeco
         } else {
             glUniform1f(uHasTex, 0.f);
         }
+        // 只有灯类件吃自发光强度，其余件恒为 0
+        glUniform1f(uLamp, part.lamp ? g_lampAnim : 0.f);
 
         // 可动件：镜子先绕镜座折合，再跟所属门/尾门一起绕枢轴转；窗玻璃先下移
         if (part.winId || part.doorId || part.mirrorId) {
@@ -705,8 +721,12 @@ Java_com_changan_carctrl_gl_SxGlView_nativeRender(JNIEnv*, jclass, jfloat dtSeco
                 if (part.doorId == 5) {
                     matPivotRot(r, part.pivot, -1.02f * anim, 0);   // 尾门上翻
                 } else {
+                    // 开门方向按模型本身定：GLB 里 Door_FL_P 在 +x 一侧（左前），
+                    // 铰链贴车头、门体从铰链往车尾（-z）延伸，门体相对枢轴是 (0,0,-L)。
+                    // 绕 +Y 转正角会把 -z 甩到 -x（往车里转），所以左门必须取负角才向 +x 外摆；
+                    // 右门在 -x 一侧，门体相对枢轴是 (0,0,+L)，取正角才向 -x 外摆。
                     const bool left = (part.doorId == 1 || part.doorId == 3);
-                    matPivotRot(r, part.pivot, (left ? 0.66f : -0.66f) * anim, 1);
+                    matPivotRot(r, part.pivot, (left ? -0.66f : 0.66f) * anim, 1);
                 }
                 matMul(local, r, local);
             }
@@ -764,6 +784,14 @@ JNIEXPORT void JNICALL
 Java_com_changan_carctrl_gl_SxGlView_nativeSetMirrorFold(JNIEnv*, jclass, jboolean folded) {
     std::lock_guard<std::mutex> lk(g_lock);
     g_mirrorTarget = (folded == JNI_TRUE) ? 1.f : 0.f;
+}
+
+// 车灯：true=点亮（大灯/日行灯/尾灯/灯罩一起发光），false=熄灭；
+// 闪灯由 Kotlin 侧定时器来回切，这里只认开关，过渡曲线在渲染循环里做
+JNIEXPORT void JNICALL
+Java_com_changan_carctrl_gl_SxGlView_nativeSetLamp(JNIEnv*, jclass, jboolean on) {
+    std::lock_guard<std::mutex> lk(g_lock);
+    g_lampTarget = (on == JNI_TRUE) ? 1.f : 0.f;
 }
 
 JNIEXPORT void JNICALL
@@ -833,7 +861,7 @@ Java_com_changan_carctrl_gl_SxGlView_nativeRelease(JNIEnv*, jclass) {
     g_plateTex = 0;
     g_plateVbo = 0;
     g_plateOn = false;
-    uMvp = uModel = uHasTex = uTex = uTint = uPaint = -1;
+    uMvp = uModel = uHasTex = uTex = uTint = uPaint = uLamp = -1;
     platMvp = platTex = platTexOn = -1;
     g_config = nullptr;
     if (g_window) { ANativeWindow_release(g_window); g_window = nullptr; }
