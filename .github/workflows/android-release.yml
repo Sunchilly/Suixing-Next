@@ -91,7 +91,7 @@ jobs:
             echo "keyPassword=$KEY_PASSWORD"
           } > local/signing/keystore.properties
 
-      - name: 资源准备（H5、3D 车型库、原生库、应用凭证）
+      - name: 资源准备（车型图片、原生库、钥匙材料、应用凭证）
         env:
           SX_APPKEYS_JSON: ${{ secrets.APPKEYS_JSON }}
         run: pwsh -NoProfile -File tools/prepare-assets.ps1
@@ -129,7 +129,8 @@ jobs:
           set -e
           VN="${{ steps.ver.outputs.name }}"
           SRC=android/app/build/outputs/apk/release/app-release.apk
-          OUT="星驭-${VN}.apk"
+          # GitHub Release 资产名会过滤非 ASCII 字符，远端统一使用 ASCII 文件名。
+          OUT="Suixing-${VN}.apk"
           cp "$SRC" "$OUT"
           SIZE=$(stat -c%s "$OUT")
           SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
@@ -141,7 +142,7 @@ jobs:
       - name: 上传构建产物（每次构建都能下载）
         uses: actions/upload-artifact@v4
         with:
-          name: 星驭-${{ steps.ver.outputs.name }}
+          name: Suixing-${{ steps.ver.outputs.name }}
           path: ${{ steps.apk.outputs.file }}
           retention-days: 30
 
