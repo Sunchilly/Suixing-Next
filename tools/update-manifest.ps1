@@ -61,8 +61,8 @@ if (-not [string]::IsNullOrWhiteSpace($NotesFile)) {
             }
         }
     }
-    $notes = @($notes | Select-Object -First 6)
 }
+$notes = @($notes | Select-Object -First 6)
 if ($notes.Count -eq 0) { $notes = @("星驭 v$vn：本次为正式版本，安装后即可使用") }
 
 $assetName = "星驭-$vn.apk"
