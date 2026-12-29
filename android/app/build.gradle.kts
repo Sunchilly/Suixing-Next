@@ -47,7 +47,7 @@ android {
         applicationId = "com.suixing.carctrl"
         minSdk = 26
         targetSdk = 37
-        versionCode = 356
+        versionCode = 357
         versionName = "1.0.0"
 
         // 调试期可注入的设备标识（32 位十六进制），用于与车厂 App 的标识做同源对照。

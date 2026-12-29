@@ -28,9 +28,12 @@ New-Dir $assets
 New-Dir (Join-Path $assets '3D')
 New-Dir $libs
 
-# 3D 车型库（只取 glb，界面按 VIN 自动选型；缩略图不参与打包）
-$glb = Get-ChildItem -LiteralPath (Join-Path $root 'web/3D') -Filter *.glb -File -ErrorAction SilentlyContinue
-if ($glb) { $glb | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $assets '3D') -Force } }
+# 当前车况页与桌面小组件使用 status/*.webp 静态车图；旧 GLB 模型不再打包。
+# 清理历史构建目录，避免本地残留模型被 mergeAssets 带进 APK。
+$legacyModelDir = Join-Path $assets '3D'
+if (Test-Path -LiteralPath $legacyModelDir) {
+    Remove-Item -LiteralPath $legacyModelDir -Recurse -Force
+}
 
 # 钥匙许可材料：先清掉打包目录里的旧副本，再按真源重建（避免旧命名残留）
 Get-ChildItem -LiteralPath $assets -File -ErrorAction SilentlyContinue |
@@ -73,6 +76,10 @@ if ($env:SX_APPKEYS_JSON) {
 }
 
 $hasKeys = Test-Path (Join-Path $assets 'appkeys.json')
-Write-Host ("prepare-assets: glb={0} libs={1} native-assets={2} appkeys={3}{4}" -f `
-    ($(if ($glb) { $glb.Count } else { 0 })), $libCount, $nrCount, `
+$statusDir = Join-Path $assets 'status'
+$statusCount = if (Test-Path -LiteralPath $statusDir) {
+    @(Get-ChildItem -LiteralPath $statusDir -Filter *.webp -File).Count
+} else { 0 }
+Write-Host ("prepare-assets: status-webp={0} libs={1} native-assets={2} appkeys={3}{4}" -f `
+    $statusCount, $libCount, $nrCount, `
     ($(if ($hasKeys) { 'present' } else { 'missing' })), ($(if ($injected) { '(injected)' } else { '' })))

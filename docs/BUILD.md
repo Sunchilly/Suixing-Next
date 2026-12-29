@@ -9,7 +9,7 @@
 | JDK | 17（`C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot`） | 系统 `JAVA_HOME` 指向更高版本时 D8 会崩，脚本与命令都显式指定 17 |
 | Gradle | 9.5（本机 wrapper dist 已就绪） | 通过 `gradle.bat -p android :app:assembleRelease` 调用 |
 | Android SDK | `platforms;android-37.0`（Android 17）、`build-tools;37.0.0` | 缺 `local.properties` 时用 `ANDROID_SDK_ROOT` 指过去 |
-| NDK / CMake | NDK `27.3.13750724`、CMake `3.31.6` | 编译 `cpp/` 下的 glTF 解析与 GL 渲染 |
+| NDK / CMake | NDK `27.3.13750724`、CMake `3.31.6` | 编译保留的原生渲染组件；当前车况页使用静态 WebP 车图，不打包 GLB 模型 |
 | 签名密钥 | `local/signing/carctrl.jks`（alias `carctrl`） | 口令放 `local/signing/keystore.properties` 或环境变量 `SX_STORE_PASSWORD` / `SX_KEY_PASSWORD`，**不入 Git** |
 | 接口凭证 | `local/keys/appkeys.json` | 构建时复制为 `assets/appkeys.json`；缺失则云端接口不可用 |
 | 原生伴生库 | `local/native/libs/arm64-v8a/{libsxcark_wrapper.so,libsxcore.so}` | 数字钥匙 TLS 通道用；`libc++_shared.so` 由 NDK 提供，不要手动复制（会与 CMake 产物撞 `mergeNativeLibs`） |
@@ -19,7 +19,7 @@
 
 ## 2. 构建
 
-先铺资源（3D 车型库、原生库、凭证），再编译：
+先铺资源（钥匙运行材料、原生库、凭证），再编译：
 
 ```powershell
 pwsh -File tools\prepare-assets.ps1
@@ -28,7 +28,7 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot'
     -p android :app:assembleRelease --console=plain
 ```
 
-`prepare-assets.ps1` 做四件事：`web/3D/*.glb` → `assets/3D/`（只取 GLB）、`local/native/assets/*` → `assets/` 并按库内置名改名 `.cywall`、`local/native/libs/**` → `src/main/libs/` 并改名为库内置 `.so` 名（跳过 `libc++_shared.so`，由 NDK 提供）、环境变量 `SX_APPKEYS_JSON` → `assets/appkeys.json`（本地已有文件则保留）。本地与 CI 走同一脚本，避免「本机能出包、云端缺资源」。
+`prepare-assets.ps1` 做四件事：清理历史 `assets/3D/` 目录（当前版本使用 `assets/status/*.webp`，不打包 GLB）、`local/native/assets/*` → `assets/` 并按库内置名改名 `.cywall`、`local/native/libs/**` → `src/main/libs/` 并改名为库内置 `.so` 名（跳过 `libc++_shared.so`，由 NDK 提供）、环境变量 `SX_APPKEYS_JSON` → `assets/appkeys.json`（本地已有文件则保留）。本地与 CI 走同一脚本，避免「本机能出包、云端缺资源」。
 
 产物：`android/app/build/outputs/apk/release/app-release.apk`（arm64-v8a）。
 
@@ -48,7 +48,7 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot'
 ## 4. 发布一条命令
 
 ```powershell
-pwsh -File tools\publish.ps1 -VerName 5.3.4 -VerCode 325
+pwsh -File tools\publish.ps1 -VerName 1.0.0 -VerCode 357
 ```
 
 脚本不构建、不归档 APK，按顺序做：读 `build.gradle.kts` 的 `versionCode` / `versionName` 并与入参交叉校验（不一致直接报错）→ 校验 CHANGELOG 顶部有对应版本条目 → 定位 `dist\Suixing-UNI-V-<版本>.apk` 并现算字节数与 sha256 → 按 GitHub API 拉同名 tag 资产比对 `size` 与 `digest`（远端还没有 Release 时视为首次发版跳过）→ 由 CHANGELOG 条目提取发布说明 → 调 `tools/update-manifest.ps1 -Write` 生成 `update/update.json` 并回读校验 → `git add/commit` → `tag -f -a v<版本>` → 带重试推送 `origin`。首次发版用 `-SkipAssetCheck`；只核对线上资产与本地包是否一致用 `-CheckAssetOnly`。
