@@ -65,7 +65,8 @@ if (-not [string]::IsNullOrWhiteSpace($NotesFile)) {
 $notes = @($notes | Select-Object -First 6)
 if ($notes.Count -eq 0) { $notes = @("星驭 v$vn：本次为正式版本，安装后即可使用") }
 
-$assetName = "星驭-$vn.apk"
+# GitHub Release 资产名会过滤非 ASCII 字符；本地归档仍保留中文文件名。
+$assetName = "Suixing-$vn.apk"
 $encodedAssetName = [Uri]::EscapeDataString($assetName)
 $manifest = [ordered]@{
     versionCode = $vc
