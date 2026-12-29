@@ -6,15 +6,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -41,11 +44,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,7 +66,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * 随行 · 原生主界面（Kotlin + Compose；3D 走 C++/NDK 的 sx_gl 内核）
+ * 星驭 · 原生主界面（Kotlin + Compose；3D 走 C++/NDK 的 sx_gl 内核）
  * 令牌与 docs/设计规范.md 一致；业务能力全部复用 ApiBridge/BleBridge，不另开通道。
  */
 data class SxTab(val key: String, val label: String)
@@ -82,12 +84,13 @@ class NativeMainActivity : ComponentActivity() {
         // 日志级别按设置同步一次；顺手挂上崩溃兜底，闪退至少留得下栈
         com.suixing.carctrl.SxLog.init(this)
         com.suixing.carctrl.CrashGuard.install(this)
-        // 近车服务自愈：两个开关任一开着，但服务不在（被系统回收 / 被强制停止 / 重启后没赶上广播），
+        // 近车服务自愈：三个开关任一开着，但服务不在（被系统回收 / 被强制停止 / 重启后没赶上广播），
         // 打开 App 就把它拉回来。否则一旦被杀，不手动拨开关它就永远不会自己恢复。
         try {
             val sp = getSharedPreferences("dk_vkey", MODE_PRIVATE)
             if (sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_ENABLED, false) ||
-                sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK, false)
+                sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK, false) ||
+                com.suixing.carctrl.ble.NearUnlockService.autoWindowOn(sp)
             ) {
                 com.suixing.carctrl.ble.NearUnlockService.start(this)
                 // 装了就用：没加白就弹一次系统「允许后台运行」，普通人不用连电脑敲命令
@@ -120,6 +123,7 @@ fun SxApp() {
     var updInfo by remember { mutableStateOf<SxUpdater.Info?>(null) }
     var showLogin by remember { mutableStateOf(false) }
     var epoch by remember { mutableStateOf(0) }          // 登录态变化后强制刷新页面数据
+    var statusRefreshTick by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         ctrlMode = jstr(CarApi.bleStatus(ctx), "ctrlMode").ifEmpty { "cloud" }
@@ -176,6 +180,7 @@ fun SxApp() {
             onLoggedIn = {
                 showLogin = false
                 epoch += 1
+                statusRefreshTick += 1
                 toast(ctx, "已登录")
                 // 登录成功瞬间强制获取一次车辆信息（carId/VIN/funCode 落盘），
                 // 新令牌在云端偶有短暂同步窗口，按短退避补拉；拿到 carId 后唤醒车况并重建页面刷新。
@@ -198,7 +203,8 @@ fun SxApp() {
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = SxUi.Page,
+        contentColor = SxUi.Ink,
         // 内容区自己负责状态栏内边距，这样每页的整幅背景能一直画到状态栏后面，不在顶部留一条断色
         contentWindowInsets = WindowInsets(0),
         topBar = {
@@ -218,7 +224,10 @@ fun SxApp() {
             Box(Modifier.fillMaxSize()) {
                 androidx.compose.runtime.key(epoch) {
                     when (current) {
-                        "status" -> StatusPage(onOpenLogin = { showLogin = true })
+                        "status" -> StatusPage(
+                            onOpenLogin = { showLogin = true },
+                            refreshTick = statusRefreshTick
+                        )
                         "control" -> ControlPage(ctrlMode,
                             onSwitchMode = { switchMode(if (ctrlMode == "ble") "cloud" else "ble") },
                             onOpenLogin = { showLogin = true })
@@ -246,12 +255,12 @@ fun SxApp() {
             text = {
                 Column {
                     Text(
-                        "随行靠蓝牙直接连车：按已填的车机地址直连认证、判断靠近与离开、下发开锁上锁与升降窗指令，全部依赖「附近设备」权限。",
+                        "星驭靠蓝牙直接连车：按已填的车机地址直连认证、判断靠近与离开、下发开锁上锁与升降窗指令，全部依赖「附近设备」权限。",
                         fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(Modifier.height(9.dp))
                     Text(
-                        "请在系统弹窗里选择「允许」。如果点下面按钮后没有任何弹窗，说明之前被永久拒绝，只能到系统设置里把「附近设备」打开，再回到随行。",
+                        "请在系统弹窗里选择「允许」。如果点下面按钮后没有任何弹窗，说明之前被永久拒绝，只能到系统设置里把「附近设备」打开，再回到星驭。",
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -320,95 +329,82 @@ private fun SxTopBar(title: String, trailing: (@Composable () -> Unit)? = null) 
     }
 }
 
-/** 底部导航：自绘线性图标 + 文字；深色玻璃底 + 顶部 1px 描边，跟车况页同一套暗场语言 */
+/** 底部导航：纯文字贴底栏，冷白蓝选中色 + 轻微光晕，避免绿色强调色过重 */
 @Composable
 private fun SxBottomBar(current: String, onPick: (String) -> Unit) {
+    val activeColor = Color(0xFFEAF3FF)
+    val glowColor = Color(0x80B9D6FF)
+    val lineColor = Color(0x1FA9CCFF)
     Row(
-        Modifier.fillMaxWidth()
-            .background(Color(0xF2070A10))
-            .drawBehind {
-                drawLine(Color(0x14FFFFFF), Offset(0f, 0f), Offset(size.width, 0f), 1f)
-            }
+        Modifier
+            .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xD9080D15), Color(0xF5060B13))
+                )
+            )
+            .drawBehind {
+                drawLine(
+                    color = lineColor,
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width, 0f),
+                    strokeWidth = 1f
+                )
+            }
+            .height(58.dp)
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         tabs.forEach { tab ->
             val on = current == tab.key
-            val col = if (on) Color(0xFFF3F6FA) else Color(0xFF79828F)
+            val col by animateColorAsState(
+                targetValue = if (on) activeColor else SxUi.InkDim,
+                label = "navColor"
+            )
             Column(
-                Modifier.weight(1f)
-                    .clip(RoundedCornerShape(SxTokens.radiusInner))
-                    .clickable { onPick(tab.key) }
-                    .padding(vertical = 7.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clickable { onPick(tab.key) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                Canvas(Modifier.size(21.dp)) { sxIcon(tab.key, col) }
-                Spacer(Modifier.height(4.dp))
+                Box(
+                    Modifier
+                        .width(20.dp)
+                        .height(3.dp)
+                        .then(
+                            if (on) Modifier.shadow(
+                                elevation = 8.dp,
+                                shape = RoundedCornerShape(999.dp),
+                                clip = false,
+                                ambientColor = glowColor,
+                                spotColor = glowColor
+                            ) else Modifier
+                        )
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (on) activeColor else Color.Transparent)
+                )
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    tab.label, fontSize = 10.sp,
-                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                    color = col
+                    tab.label,
+                    fontSize = 13.sp,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                    color = col,
+                    style = if (on) {
+                        androidx.compose.ui.text.TextStyle(
+                            shadow = androidx.compose.ui.graphics.Shadow(
+                                color = glowColor,
+                                offset = Offset.Zero,
+                                blurRadius = 14f
+                            )
+                        )
+                    } else {
+                        androidx.compose.ui.text.TextStyle.Default
+                    }
                 )
             }
-        }
-    }
-}
-
-/** 四个页签的线性图标（车 / 方向盘 / 服务方格 / 人），统一 1.7dp 描边、圆角端点 */
-private fun DrawScope.sxIcon(key: String, color: Color) {
-    val w = size.width
-    val h = size.height
-    val cx = w / 2f
-    val cy = h / 2f
-    val sw = h * 0.085f
-    val st = Stroke(width = sw, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
-    when (key) {
-        "status" -> {
-            val p = Path().apply {
-                moveTo(w * 0.10f, cy + h * 0.06f)
-                lineTo(w * 0.24f, cy - h * 0.16f)
-                lineTo(w * 0.76f, cy - h * 0.16f)
-                lineTo(w * 0.90f, cy + h * 0.06f)
-                lineTo(w * 0.90f, cy + h * 0.20f)
-                lineTo(w * 0.10f, cy + h * 0.20f)
-                close()
-            }
-            drawPath(p, color, style = st)
-            drawCircle(color, h * 0.085f, Offset(w * 0.29f, cy + h * 0.22f))
-            drawCircle(color, h * 0.085f, Offset(w * 0.71f, cy + h * 0.22f))
-        }
-        "control" -> {
-            drawCircle(color, h * 0.34f, Offset(cx, cy), style = st)
-            drawCircle(color, h * 0.09f, Offset(cx, cy), style = st)
-            drawLine(color, Offset(cx, cy - h * 0.09f), Offset(cx, cy - h * 0.34f), sw, androidx.compose.ui.graphics.StrokeCap.Round)
-            drawLine(color, Offset(cx - w * 0.08f, cy + h * 0.06f), Offset(cx - w * 0.28f, cy + h * 0.25f), sw, androidx.compose.ui.graphics.StrokeCap.Round)
-            drawLine(color, Offset(cx + w * 0.08f, cy + h * 0.06f), Offset(cx + w * 0.28f, cy + h * 0.25f), sw, androidx.compose.ui.graphics.StrokeCap.Round)
-        }
-        "service" -> {
-            // 2×2 圆角方格：轨迹 / 维保 / 拍照 / 相册四个子功能合一
-            val gap = w * 0.10f
-            val bw = (w * 0.78f - gap) / 2f
-            val bh = (h * 0.72f - gap) / 2f
-            val corner = androidx.compose.ui.geometry.CornerRadius(h * 0.09f)
-            val sz = androidx.compose.ui.geometry.Size(bw, bh)
-            for (row in 0..1) {
-                for (col in 0..1) {
-                    drawRoundRect(
-                        color,
-                        topLeft = Offset(w * 0.11f + col * (bw + gap), h * 0.14f + row * (bh + gap)),
-                        size = sz, cornerRadius = corner, style = st
-                    )
-                }
-            }
-        }
-        else -> {
-            drawCircle(color, h * 0.145f, Offset(cx, cy - h * 0.13f), style = st)
-            val p = Path().apply {
-                moveTo(w * 0.24f, cy + h * 0.32f)
-                cubicTo(w * 0.27f, cy + h * 0.02f, w * 0.73f, cy + h * 0.02f, w * 0.76f, cy + h * 0.32f)
-            }
-            drawPath(p, color, style = st)
         }
     }
 }

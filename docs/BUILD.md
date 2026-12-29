@@ -96,7 +96,7 @@ pwsh -File tools\sdd-check.ps1
 
 ```powershell
 adb install -r dist\Suixing-UNI-V-5.3.4.apk
-adb shell am start -n com.changan.carctrl/.ui.NativeMainActivity
+adb shell am start -n com.suixing.carctrl/.ui.NativeMainActivity
 adb logcat -c; adb logcat | Select-String 'sxgl|sxgltf|sxphoto|CarWidget|CarCtrl'
 ```
 

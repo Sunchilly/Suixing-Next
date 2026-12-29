@@ -1,4 +1,4 @@
-# 随行 · SDD 自检脚本（对应 .sdd.yaml 的 checks 段）
+# 星驭 · SDD 自检脚本（对应 .sdd.yaml 的 checks 段）
 # 用法：pwsh -File tools\sdd-check.ps1
 # 退出码：0 全绿；1 有 FAIL
 # 说明：界面已全原生（Kotlin + Compose），检查对象从 H5 换到 Compose 令牌；
@@ -63,9 +63,9 @@ $topVer = $null
 if ($topLine -and $topLine -match $pat) {
     $topVer = $Matches[1]; $code = $Matches[2]
     Ok 'CHANGELOG 顶部格式' "v$topVer / vc$code"
-    $apk = Get-ChildItem $DIST -Filter "Suixing-UNI-V-$topVer.apk" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $apk = Get-ChildItem $DIST -Filter "星驭-$topVer.apk" -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($apk) { Ok 'APK 已归档' "$($apk.Name)  $($apk.Length) 字节" }
-    else { Bad 'APK 已归档' "dist 下没有 Suixing-UNI-V-$topVer.apk" }
+    else { Bad 'APK 已归档' "dist 下没有 星驭-$topVer.apk" }
 } else {
     Bad 'CHANGELOG 顶部格式' $(if ($topLine) { "实际: $topLine" } else { 'CHANGELOG 为空或无 ## 标题' })
 }

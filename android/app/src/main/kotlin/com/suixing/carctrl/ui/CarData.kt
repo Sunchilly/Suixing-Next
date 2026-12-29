@@ -39,6 +39,9 @@ data class CarSnapshot(
     val confCode: String = "",
     /** 云端车系名（如「UNI-K」）：比串在一串里扫 VIN 更可靠，用于车型识别 */
     val seriesName: String = "",
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val address: String = "",
     val updatedAt: String = "",
     val error: String? = null,
     /** 首次登录后车辆列表仍在同步：界面只显示中性等待文案，不弹技术报错 */
@@ -79,17 +82,15 @@ object CarData {
             plateFromCars(ctx, str(car, "carId"))
         }
 
+        val location = locationOf(car)
+
         val doors = listOf(
             "driverDoor" to "主驾", "passengerDoor" to "副驾",
             "leftRearDoor" to "左后", "rightRearDoor" to "右后"
         ).filter { (k, _) -> num(car, k) == 1.0 }.map { it.second }
 
-        val windows = listOf(
-            listOf("diverWindow", "driverWindow") to "主驾",
-            listOf("passengerWindow") to "副驾",
-            listOf("leftRearWindow") to "左后",
-            listOf("rightRearWindow") to "右后"
-        ).filter { (ks, _) -> ks.any { k -> num(car, k) == 1.0 } }.map { it.second }
+        // 车窗口径与自动关窗共用 CarState.windowsOpenNames（0=关、1=开），避免两处判定走样
+        val windows = com.suixing.carctrl.CarState.windowsOpenNames(car)
 
         val tires = listOf(
             listOf("lfTyrePressure", "lfPressureWarning") to ("lf" to "左前"),
@@ -185,10 +186,71 @@ object CarData {
             vin = str(car, "vin"),
             confCode = str(car, "seriesCode", "confCode"),
             seriesName = str(car, "seriesName", "carSeries"),
+            lat = location.lat,
+            lng = location.lng,
+            address = location.address,
             updatedAt = str(car, "checkTime", "deviceTime", "terminalTime").let {
                 if (it.length >= 16) it.substring(11, 16) else ""
             }
         )
+    }
+
+    /** 独立位置接口返回的是 carStatus/data 节点，只提取导航需要的坐标和地址。 */
+    fun locationFrom(root: JSONObject): CarSnapshot? {
+        val car = root.optJSONObject("carStatus")
+            ?: root.optJSONObject("data")
+            ?: root
+        val location = locationOf(car)
+        if (location.lat == null && location.lng == null && location.address.isBlank()) return null
+        return CarSnapshot(
+            lat = location.lat,
+            lng = location.lng,
+            address = location.address
+        )
+    }
+
+    private data class LocationInfo(
+        val lat: Double?,
+        val lng: Double?,
+        val address: String
+    )
+
+    private fun locationOf(car: JSONObject): LocationInfo {
+        val locationNode = car.optJSONObject("location")
+            ?: car.optJSONObject("carLocation")
+            ?: car.optJSONObject("gps")
+            ?: car.optJSONObject("position")
+        val textCoords = parseCoordinateText(
+            str(car, "location", "carLocation", "gpsLocation", "position")
+        )
+        val lat = validLat(
+            numFirst(car, "lat", "latitude", "gpsLat", "carLat", "lastLat", "gcjLat")
+                ?: locationNode?.let {
+                    numFirst(it, "lat", "latitude", "gpsLat", "carLat", "lastLat", "gcjLat")
+                }
+                ?: textCoords?.first
+        )
+        val lng = validLng(
+            numFirst(car, "lng", "lon", "longitude", "gpsLng", "carLng", "lastLng", "gcjLng")
+                ?: locationNode?.let {
+                    numFirst(it, "lng", "lon", "longitude", "gpsLng", "carLng", "lastLng", "gcjLng")
+                }
+                ?: textCoords?.second
+        )
+        val address = str(
+            car,
+            "address", "addr", "locationAddress", "carAddress", "parkAddress",
+            "parkingAddress", "lastAddress", "poiAddress", "locationName", "poiName"
+        ).ifEmpty {
+            locationNode?.let {
+                str(
+                    it,
+                    "address", "addr", "locationAddress", "carAddress", "parkAddress",
+                    "parkingAddress", "lastAddress", "poiAddress", "locationName", "poiName"
+                )
+            }.orEmpty()
+        }
+        return LocationInfo(lat, lng, address)
     }
 
     /** 车牌来自官方车辆列表接口（cars.data[].plateNumber），按 carId 对齐，取不到就用第一辆 */
@@ -217,6 +279,23 @@ object CarData {
     private fun numFirst(o: JSONObject, vararg keys: String): Double? {
         for (k in keys) num(o, k)?.let { return it }
         return null
+    }
+
+    private fun validLat(value: Double?): Double? =
+        value?.takeIf { it in -90.0..90.0 && kotlin.math.abs(it) > 0.000001 }
+
+    private fun validLng(value: Double?): Double? =
+        value?.takeIf { it in -180.0..180.0 && kotlin.math.abs(it) > 0.000001 }
+
+    private fun parseCoordinateText(raw: String): Pair<Double, Double>? {
+        val parts = raw.split(",", "，")
+            .mapNotNull { it.trim().toDoubleOrNull() }
+        if (parts.size < 2) return null
+        val first = parts[0]
+        val second = parts[1]
+        val lat = if (kotlin.math.abs(first) <= 90.0 && kotlin.math.abs(second) > 90.0) first else second
+        val lng = if (lat == first) second else first
+        return validLat(lat)?.to(validLng(lng) ?: return null)
     }
 
     private fun str(o: JSONObject, vararg keys: String): String {

@@ -345,6 +345,7 @@ public class ApiBridge {
                 }
                 case "bleAutoUnlock": return BleBridge.autoUnlock(ctx, p.optBoolean("enable", false)).toString();
                 case "bleAutoLock": return BleBridge.autoLock(ctx, p.optBoolean("enable", false)).toString();
+                case "bleAutoWindow": return BleBridge.autoWindow(ctx, p.optBoolean("enable", false)).toString();
                 case "bleAutoInterval": return BleBridge.setAutoInterval(ctx, p.optLong("seconds", 60)).toString();
                 case "blePowerOpt": return PowerOpt.status(ctx).toString();
                 case "blePowerOptRequest": return PowerOpt.askOnce(ctx, true).toString();
@@ -454,6 +455,7 @@ public class ApiBridge {
                 case "capsPreview": return capsPreview(p).toString();
                 case "exec": return controlSmart(p).toString();
                 case "driving": return driving(p).toString();
+                case "carLocation": return carLocation(p).toString();
                 case "trajectory": return trajectory(p).toString();
                 case "photos": return photos(p).toString();
                 case "carcheck": return carcheck(p).toString();
@@ -876,9 +878,24 @@ public class ApiBridge {
         return out;
     }
 
-    /** 车况是否已落锁：统一委托 CarState.locked，避免多处实现漂移。 */
+    /** 车况是否已落锁：统一委托 CarState.lockState，无法判定（UNKNOWN）按「未确认落锁」处理，
+     *  安全闸这时宁可多下一次幂等锁车，也不把未知当已锁而跳过。 */
     private static boolean carLocked(JSONObject car) {
-        return com.suixing.carctrl.CarState.locked(car);
+        return com.suixing.carctrl.CarState.lockState(car) == com.suixing.carctrl.CarState.LOCK_LOCKED;
+    }
+
+    /** 本机是否已保存控车码：自动上锁/补关窗都靠它加密下发，没设置时后台指令必然被云端拒绝。 */
+    public static boolean hasPin(Context ctx) {
+        try {
+            String p = ctx.getSharedPreferences("carctrl", Context.MODE_PRIVATE)
+                    .getString("pinCode", "");
+            if (p != null && !p.trim().isEmpty()) return true;
+            String p2 = ctx.getSharedPreferences("sx_native_ui", Context.MODE_PRIVATE)
+                    .getString("pin", "");
+            return p2 != null && !p2.trim().isEmpty();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     // 车辆字段挑选见 CapsUtil.firstNonEmpty
@@ -1020,9 +1037,18 @@ public class ApiBridge {
         return o;
     }
 
-    /** 诊断落盘：把一次调用的完整返回写到外部私有目录 status/provision.json，便于 adb pull 取证。 */
+    /** 诊断落盘：把一次调用的完整返回写到外部私有目录 status/provision.json，便于 adb pull 取证。
+     *  车况（status）只在「调试模式」下落盘：后台每 2 分钟读一次车况，长期驻留等于一直往闪存里写，
+     *  而真机取证本来就需要先开调试模式，关着的时候没有落盘的必要。内容没变也不重写。 */
+    private static final java.util.Map<String, String> DIAG_LAST = new java.util.HashMap<>();
+
     private void diagDump(String name, String content) {
         try {
+            if ("status".equals(name) && !SxLog.verbose()) return;
+            synchronized (DIAG_LAST) {
+                if (content.equals(DIAG_LAST.get(name))) return;
+                DIAG_LAST.put(name, content);
+            }
             java.io.File dir = ctx.getExternalFilesDir(null);
             if (dir == null) dir = ctx.getFilesDir();
             if (!dir.exists()) dir.mkdirs();
@@ -1157,12 +1183,23 @@ public class ApiBridge {
         if (cid.trim().isEmpty()) cid = carId();
         if (tk.isEmpty() || cid.isEmpty()) throw new Exception("请先登录并选择车辆");
 
-        // 自动上锁专用安全闸：下发前再读一次实时车况，已落锁则直接跳过，绝不重复下发。
+        // 自动上锁专用安全闸：下发前再复核一次锁态，已落锁则直接跳过，绝不重复下发。
         // 仅当调用方显式传 skipIfLocked=true（离车自动上锁）时生效，不影响手动闭锁与小组件。
+        // prefetchedCar：调用方刚读过的车况快照，直接复用，避免一次上锁打两遍车况接口。
         if (p.optBoolean("skipIfLocked", false) && "LockDoor".equals(p.optString("cmd", ""))) {
             try {
-                JSONObject st = status(new JSONObject());
-                JSONObject car = st.optJSONObject("carStatus");
+                JSONObject car = null;
+                String pre = p.optString("prefetchedCar", "");
+                if (!pre.isEmpty()) {
+                    try {
+                        JSONObject pc = new JSONObject(pre);
+                        if (pc.length() > 0) car = pc;
+                    } catch (Exception ignored) { SxLog.quiet(TAG, ignored); }
+                }
+                if (car == null) {
+                    JSONObject st = status(new JSONObject());
+                    car = st.optJSONObject("carStatus");
+                }
                 if (car != null && carLocked(car)) {
                     SxLog.i(TAG, "skip auto LockDoor: already locked");
                     return new JSONObject().put("ok", true).put("skipped", true)
@@ -1284,6 +1321,35 @@ public class ApiBridge {
         out.put("count", cnt);
         out.put("km", Math.round(km * 10) / 10.0);
         out.put("trips", arr == null ? new JSONArray() : arr);
+        return out;
+    }
+
+    /** 车辆最后位置：车况快照未带坐标时的衍生位置接口。 */
+    private JSONObject carLocation(JSONObject p) throws Exception {
+        if (!ensureCarId(2, 5000L)) throw new Exception("车辆信息同步中，请稍候");
+        String q = "/app2/api/car/location?carId=" + enc(carId()) + "&token=TOKEN";
+        JSONObject r = request(withToken(BASE + q), "GET", null);
+        JSONObject out = new JSONObject();
+        out.put("code", r.opt("code"));
+        out.put("msg", r.opt("msg"));
+
+        Object data = r.opt("data");
+        JSONObject location = null;
+        if (data instanceof JSONObject) {
+            location = (JSONObject) data;
+        } else if (data instanceof String) {
+            String text = ((String) data).trim();
+            if (text.startsWith("{")) {
+                try {
+                    JSONObject parsed = new JSONObject(text);
+                    location = parsed.optJSONObject("data");
+                    if (location == null) location = parsed;
+                } catch (Exception ignore) {
+                    SxLog.quiet("ApiBridge", ignore);
+                }
+            }
+        }
+        out.put("carStatus", location != null ? location : r);
         return out;
     }
 

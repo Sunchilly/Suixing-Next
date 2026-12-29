@@ -1,24 +1,23 @@
-# 随行 · 长安 UNI-V 数字钥匙
+# 星驭 · 车载助手
 
-> **状态：按需更新。** 当前版本 v5.3.5，仓库可读、可自建；不接 PR，问题走应用内「意见反馈」（免登录，直达 Issues），回复尽力而为。
+> **状态：v1.0.0 正式首发。** 私有仓库，不接 PR；问题走应用内「意见反馈」，回复尽力而为。
 
-![version](https://img.shields.io/badge/version-5.3.5-0A84FF)
+![version](https://img.shields.io/badge/version-1.0.0-6EF2C8)
 ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84)
 ![license](https://img.shields.io/badge/license-MIT-77818F)
 
-给长安汽车账号用的个人用车客户端：原生界面、原生 3D 车模、桌面小组件，以及基于 BLE GATT 的数字钥匙直连与近车自动解锁 / 离车自动上锁。
+个人用车客户端：深色原生界面、车况与续航展示、车辆控制、轨迹里程、车辆位置导航、桌面小组件和蓝牙数字钥匙能力。
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | **v5.3.5**（versionCode 326） |
-| 应用显示名 | 随行 |
-| 包名 | `com.changan.carctrl`（长期不变 —— 覆盖安装才不丢登录态与本机数字钥匙） |
+| 当前版本 | **v1.0.0**（versionCode 356） |
+| 应用显示名 | 星驭 |
+| 包名 | `com.suixing.carctrl` |
 | 界面 | Kotlin + Jetpack Compose（无 WebView、无 H5 承载） |
-| 渲染内核 | C++17 / NDK + OpenGL ES 2.0 |
-| 工程形态 | `Suixing-Key` 自包含仓库，不依赖外部目录 |
-| 适用车型 | 长安 UNI-V（1.5T 实车验证）；控车按钮按账号名下车辆下发的能力配置自动适配，没有的功能不显示；车模按车辆档案自动识别，识别不准可在「我的 → 外观 → 车模」改，只影响显示 |
+| 工程形态 | `Suixing-Next` 自包含仓库，不依赖外部目录 |
+| 适用车型 | 按账号名下车辆能力配置自动适配；车模按车辆档案识别，识别不准可在「我的 → 外观 → 车模」调整，只影响显示 |
 
-逐版改动见 [CHANGELOG.md](./CHANGELOG.md)，构建细节见 [docs/BUILD.md](./docs/BUILD.md)。本项目为个人自用工具，与长安汽车及其关联公司无隶属或授权关系。
+逐版改动见 [CHANGELOG.md](./CHANGELOG.md)，构建细节见 [docs/BUILD.md](./docs/BUILD.md)。本项目为个人自用工具，与车辆品牌及其关联公司无隶属或授权关系。
 
 ---
 
@@ -110,11 +109,11 @@ RSSI 是负数，越接近 0 越强（-65 强于 -88），所以「够近」的�
 
 | 层 | 位置 | 职责 |
 |---|---|---|
-| 表现层 | `android/app/src/main/kotlin/com/changan/carctrl/ui/` | Compose 页面、导航、主题令牌、状态流 |
+| 表现层 | `android/app/src/main/kotlin/com/suixing/carctrl/ui/` | Compose 页面、导航、主题令牌、状态流 |
 | 渲染层 | `kotlin/.../gl/SxGlView.kt` + `cpp/` | GLB 解析、车身漆面、玻璃、车牌贴图、车况联动姿态 |
 | 业务层 | `android/app/src/main/java/` | 云端签名请求、指令下发、BLE 数字钥匙协议栈、小组件广播 |
 
-设计语言只有一套：冷白底 `#F4F6FB`、18–22dp 圆角、0.5dp 分隔线、主色 `#0A84FF`、三级文字色 `#12161D / #3A4553 / #77818F`。图标全部手绘线性（Canvas 路径，1.7dp 圆头描边），不用 Unicode 符号充当图标。
+设计语言只有一套：深海军蓝底 `#050912 / #0B1422`、18–22dp 圆角、半透明描边、强调色 `#6EF2C8`、冷白文字 `#F2F6FB` 与次级灰蓝文字。功能图标使用统一线性路径，不用 Unicode 符号充当图标。
 
 ---
 
@@ -145,7 +144,7 @@ RSSI 是负数，越接近 0 越强（-65 强于 -88），所以「够近」的�
 需要 JDK 17、Android SDK（`platforms;android-37` / `build-tools;37.0.0`）、NDK `27.3.13750724`、CMake `3.31.6`，以及签名密匙（`local/signing/carctrl.jks`）与接口凭证（`local/keys/appkeys.json`）：
 
 ```powershell
-pwsh -File tools\prepare-assets.ps1                     # 同步 web/3D/*.glb、local/native/assets/*（改名 .cywall）、local/native/libs/**（改名 .so，跳过 libc++_shared.so），并注入 SX_APPKEYS_JSON
+pwsh -File tools\prepare-assets.ps1                     # 同步 3D 车型资源、钥匙运行材料与原生库，并注入 SX_APPKEYS_JSON
 $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot'
 gradle -p android :app:assembleRelease
 adb install -r android\app\build\outputs\apk\release\app-release.apk
@@ -156,10 +155,10 @@ adb install -r android\app\build\outputs\apk\release\app-release.apk
 发布一条命令走完「读源码版本号并交叉校验 → 校验 CHANGELOG 与已归档 APK → 由包现算体积与校验值生成更新清单 → 校验同名 tag 资产 → 提交 → 覆盖同名 tag → 推送」：
 
 ```powershell
-pwsh -File tools\publish.ps1 -VerName 5.3.5 -VerCode 326
+pwsh -File tools\publish.ps1 -VerName 1.0.0 -VerCode 356
 ```
 
-脚本不构建、不归档 APK：版本号唯一来源是 `android/app/build.gradle.kts`，`-VerName` / `-VerCode` 只用于交叉校验（不一致直接报错）；`update/update.json` 的 `versionCode` / `sizeBytes` / `sha256` 全部由 `dist\Suixing-UNI-V-<版本>.apk` 现算，写完回读比对。远端已有同名 tag 资产时会比对字节数与 `sha256`，不一致即中止并提示「本地这个包不是线上那个文件」。首次发版还没有远端资产时加 `-SkipAssetCheck`；只想核对线上资产与本地包是否一致时用 `-CheckAssetOnly`。
+脚本不构建、不归档 APK：版本号唯一来源是 `android/app/build.gradle.kts`，`-VerName` / `-VerCode` 只用于交叉校验（不一致直接报错）；`update/update.json` 的 `versionCode` / `sizeBytes` / `sha256` 全部由 `dist\星驭-<版本>.apk` 现算，写完回读比对。远端已有同名 tag 资产时会比对字节数与 `sha256`，不一致即中止并提示「本地这个包不是线上那个文件」。首次发版还没有远端资产时加 `-SkipAssetCheck`；只想核对线上资产与本地包是否一致时用 `-CheckAssetOnly`。
 
 GitHub Actions 由 tag push 触发时仅编译、用维护者证书签名、改名并上传 Actions 产物，不会创建 Release、也不会回填 `update/update.json`。建 Release 与回填 `update/update.json` 仅手动触发（Actions → Android Release → Run workflow，填写 `tag`）时执行，这是正式发布路径；证书与口令只存在于仓库 Secrets（`KEYSTORE_BASE64` / `STORE_PASSWORD` / `KEY_PASSWORD` / `APPKEYS_JSON`），构建机用完即销毁，日志与产物都不含密匙。
 
@@ -177,7 +176,7 @@ pwsh -File tools\sdd-check.ps1
 
 - 版本号只在 `android/app/build.gradle.kts` 改；无大功能变动不升主次版本。
 - **正式版严格连号，绝不跳号**（版本号被历史条目占用时按修订号顺延）；本地调试版一律在版本号后带一位小数或标注「测试」，测试版不推送、不打 tag、不发布 Release。
-- 每次发布：`CHANGELOG.md` 顶部加一条 `## vX.Y.Z（versionCode N，标题）` → 构建并归档 APK 到 `dist/` → `tools\publish.ps1` 提交、覆盖同名 tag 并推送 → 在 Actions 手动 Run workflow 并填 `tag` 建 Release、回填 `update/update.json`。
+- 每次发布：`CHANGELOG.md` 顶部加一条 `## vX.Y.Z（versionCode N，标题）` → 构建并归档 APK 到 `dist/` → 提交、打 tag 并推送发布分支；如需公开更新源，再回填 `update/update.json` 并发布 Release。
 - 回退：`pwsh -File tools\rollback.ps1 -Ref v5.2.9`，详见 [docs/版本存档与回退.md](./docs/版本存档与回退.md)。
 
 ---

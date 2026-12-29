@@ -34,6 +34,7 @@ class StatusViewModel : ViewModel() {
 
     private var loop: Job? = null
     private var intervalMs = 60_000L
+    private var lastRefreshTick = 0
 
     /** 进入页面时调用；内部只起一条 60 秒轮询，重复调用不会叠加。 */
     fun start(ctx: Context, intervalMs: Long = 60_000L, initialWake: Boolean = false) {
@@ -69,6 +70,13 @@ class StatusViewModel : ViewModel() {
     fun refresh(ctx: Context) {
         loop?.cancel()
         start(ctx.applicationContext, intervalMs, true)
+    }
+
+    /** 登录成功后的外部刷新信号；页面因 key 重建时也只消费一次。 */
+    fun refreshIfNew(ctx: Context, tick: Int) {
+        if (tick <= 0 || tick == lastRefreshTick) return
+        lastRefreshTick = tick
+        refresh(ctx)
     }
 
     private suspend fun load(ctx: Context, wake: Boolean = false) {

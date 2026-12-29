@@ -1,13 +1,13 @@
-# 随行（com.changan.carctrl）· SDD 规范
+# 星驭（com.suixing.carctrl）· SDD 规范
 # 用法：改代码前先读本文件；提交前跑 pwsh -File tools\sdd-check.ps1
 # 原则：规则必须可执行、可判定，不写“保持清晰优雅”这类不可校验的话。
 
 project:
-  name: 随行 · 蓝牙数字钥匙
-  package: com.changan.carctrl
-  target_vehicle: 长安 UNI-V 2023款 1.5T 尊贵版（个人自用实车验证）
+  name: 星驭 · 个人车控客户端
+  package: com.suixing.carctrl
+  target_vehicle: 个人自用车辆（按账号车辆能力配置适配）
   repos:
-    remote: https://github.com/Sunchilly/Suixing-Key
+    remote: https://github.com/Sunchilly/Suixing-Next
 
 # ── 架构分层（当前阶段 = 原生期）──
 architecture:
@@ -42,7 +42,7 @@ release:
   build_cmd: gradle -p android :app:assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease   （版本号改 android/app/build.gradle.kts）
   publish_cmd: pwsh -File tools\publish.ps1 -VerName <x.y.z>
   checkpoint_cmd: pwsh -File tools\checkpoint.ps1 -Message "说明" -Tag v<x.y.z>
-  apk_name: dist/Suixing-UNI-V-<x.y.z>.apk
+  apk_name: dist/星驭-<x.y.z>.apk
   changelog:
     file: CHANGELOG.md
     position: 文件顶部（最新在最上）

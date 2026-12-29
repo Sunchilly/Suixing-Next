@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
@@ -70,10 +71,10 @@ private val InkDim = Color(0xFF8792A1)
 private val InkFaint = Color(0x668792A1)
 private val Warn = Color(0xFFF0C070)
 private val AccentC = Color(0xFF6EF2C8)
-private val PageBase = Color(0xFF03050A)
-private val CardFillTop = Color(0x0FFFFFFF)
+private val PageBase = Color(0xFF060B13)
+private val CardFillTop = Color(0x12FFFFFF)
 private val CardFillBottom = Color(0x08FFFFFF)
-private val CardLine = Color(0x12FFFFFF)
+private val CardLine = Color(0x1A6EF2C8)
 
 /**
  * 车况页：整幅背景 + 静态车图 + 分层卡片。
@@ -82,7 +83,7 @@ private val CardLine = Color(0x12FFFFFF)
  * → 能量与续航（燃油 2×2 / 混动按动力分排）→ 座舱气候。
  */
 @Composable
-fun StatusPage(onOpenLogin: () -> Unit = {}) {
+fun StatusPage(onOpenLogin: () -> Unit = {}, refreshTick: Int = 0) {
     val ctx = LocalContext.current
     val vm = remember {
         androidx.lifecycle.ViewModelProvider(ctx as androidx.activity.ComponentActivity)
@@ -90,6 +91,7 @@ fun StatusPage(onOpenLogin: () -> Unit = {}) {
     }
     val ui by vm.state.collectAsState()
     LaunchedEffect(Unit) { vm.start(ctx) }
+    LaunchedEffect(refreshTick) { vm.refreshIfNew(ctx, refreshTick) }
 
     val snap = ui.snap
     val loading = ui.loading
@@ -140,66 +142,99 @@ fun StatusPage(onOpenLogin: () -> Unit = {}) {
                 }
         ) {
 
-        // 视觉区高度随内容自适应：昵称、续航、车图依次排下来，
-        // 车图正好压在背景光带上
-        Box(Modifier.fillMaxWidth()) {
-            Column(
-                Modifier.fillMaxWidth().statusBarsPadding()
-                    .padding(horizontal = 20.dp)
-            ) {
-                Spacer(Modifier.height(6.dp))
+        // 车图和背景光带保持原定位；顶部文字放大后叠在车图上方的透明留白区，
+        // 不参与车图位置计算。
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val carWidth = maxWidth - 40.dp
+            val carHeight = carWidth * (630f / 1120f)
+            val carTop = 132.dp
 
-            // ① 车辆昵称 + 能源类型
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(5.dp).clip(CircleShape).background(AccentC))
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    nick, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Spacer(Modifier.width(7.dp))
-                Text(model.powerLabel, fontSize = 10.5.sp, color = InkDim.copy(alpha = 0.55f))
+            Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+                Spacer(Modifier.height(carTop))
+                Spacer(Modifier.height(carHeight))
+                Spacer(Modifier.height(14.dp))
             }
 
-            Spacer(Modifier.height(8.dp))
-
-            // ② 总可续航：燃油给油量续航，混动给油电合计
-            Text("总可续航", fontSize = 10.5.sp, color = InkDim.copy(alpha = 0.62f))
-            Spacer(Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    snap?.rangeKm?.let { "" + Math.round(it) } ?: "--",
-                    fontSize = 48.sp, fontWeight = FontWeight.Bold,
-                    lineHeight = 52.sp, letterSpacing = (-1).sp,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    "km", fontSize = 13.sp, color = InkDim.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(bottom = 7.dp)
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            // 车图：牌位在模型里已留空，不在图上叠角标
             if (car != null) {
                 Image(
                     bitmap = car, contentDescription = null,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1120f / 630f)
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(start = 20.dp, end = 20.dp, top = carTop)
+                        .fillMaxWidth()
+                        .aspectRatio(1120f / 630f)
                 )
             } else {
                 Box(
-                    Modifier.fillMaxWidth().aspectRatio(1120f / 630f),
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(start = 20.dp, end = 20.dp, top = carTop)
+                        .fillMaxWidth()
+                        .aspectRatio(1120f / 630f),
                     contentAlignment = Alignment.Center
                 ) {
                     Text("该车型暂无可视模型", fontSize = 12.sp, color = InkDim)
                 }
             }
 
-                Spacer(Modifier.height(14.dp))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 20.dp)
+            ) {
+                Spacer(Modifier.height(16.dp))
+
+                // ① 车辆昵称 + 能源类型
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.size(5.dp).clip(CircleShape).background(AccentC))
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            nick, fontSize = 32.sp, lineHeight = 38.sp,
+                            fontWeight = FontWeight.Bold, color = Ink,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            model.powerLabel, fontSize = 10.5.sp,
+                            color = InkDim.copy(alpha = 0.78f)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    StatusRefreshButton(loading) { vm.refresh(ctx) }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                // ② 总可续航：燃油给油量续航，混动给油电合计
+                Text(
+                    "总可续航", fontSize = 13.sp, lineHeight = 25.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = InkDim.copy(alpha = 0.82f)
+                )
+                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        snap?.rangeKm?.let { "" + Math.round(it) } ?: "--",
+                        fontSize = 52.sp, fontWeight = FontWeight.ExtraBold,
+                        lineHeight = 57.sp, letterSpacing = 0.2.sp,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        "km", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        color = InkDim.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
             }
         }
 
@@ -248,7 +283,7 @@ private fun GlassCard(modifier: Modifier = Modifier, content: @Composable Column
     Column(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(Brush.verticalGradient(listOf(CardFillTop, CardFillBottom)))
             .drawBehind {
                 drawRoundRect(
@@ -271,8 +306,29 @@ private fun CardTitle(title: String, trailing: @Composable (() -> Unit)? = null)
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Ink)
         trailing?.invoke()
+    }
+}
+
+@Composable
+private fun StatusRefreshButton(loading: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .height(30.dp)
+            .clip(CircleShape)
+            .background(Color(0x14A9CCFF))
+            .border(1.dp, Color(0x26B9D6FF), CircleShape)
+            .clickable(enabled = !loading) { onClick() }
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            if (loading) "刷新中" else "刷新",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (loading) InkFaint else Color(0xFFDCEBFF)
+        )
     }
 }
 
@@ -341,17 +397,20 @@ private fun VitalTile(c: VitalCell, modifier: Modifier = Modifier) {
             .padding(start = 11.dp, end = 6.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.height(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             VitalIconView(c.icon, if (c.warn) Warn else InkDim.copy(alpha = 0.55f))
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(6.dp))
             Text(
-                c.label, fontSize = 9.5.sp,
+                c.label, fontSize = 10.5.sp,
                 color = if (c.warn) Warn.copy(alpha = 0.8f) else InkFaint
             )
         }
         Spacer(Modifier.height(2.dp))
         Text(
-            c.value, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+            c.value, fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
             color = if (c.warn) Warn else Ink,
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
@@ -636,73 +695,71 @@ private fun StepperRow(
 private enum class VitalIcon { Lock, Door, Window, Trunk, Engine, Tire }
 
 @Composable
-private fun VitalIconView(kind: VitalIcon, tint: Color, size: Dp = 14.dp) {
+private fun VitalIconView(kind: VitalIcon, tint: Color, size: Dp = 15.dp) {
     Canvas(Modifier.size(size)) {
         val u = this.size.minDimension / 24f
-        val st = Stroke(width = 1.8f * u, cap = StrokeCap.Round)
+        val strokeWidth = 1.8f * u
+        val st = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
         fun o(x: Float, y: Float) = Offset(x * u, y * u)
         fun line(x1: Float, y1: Float, x2: Float, y2: Float) =
-            drawLine(tint, o(x1, y1), o(x2, y2), strokeWidth = 1.8f * u, cap = StrokeCap.Round)
+            drawLine(tint, o(x1, y1), o(x2, y2), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+        fun rect(x: Float, y: Float, w: Float, h: Float, r: Float) =
+            drawRoundRect(tint, o(x, y), Size(w * u, h * u), CornerRadius(r * u), style = st)
+        fun circle(cx: Float, cy: Float, radius: Float) =
+            drawCircle(tint, radius * u, o(cx, cy), style = st)
+        fun dot(cx: Float, cy: Float, radius: Float) =
+            drawCircle(tint, radius * u, o(cx, cy))
+        fun path(block: Path.() -> Unit) {
+            drawPath(Path().apply(block), tint, style = st)
+        }
+
         when (kind) {
             VitalIcon.Lock -> {
-                drawRoundRect(
-                    tint, o(4.5f, 10.5f), Size(15 * u, 9.5f * u),
-                    CornerRadius(2.4f * u), style = st
-                )
-                val p = Path().apply {
-                    moveTo(8 * u, 10.5f * u); lineTo(8 * u, 7.8f * u)
-                    cubicTo(8 * u, 4.4f * u, 16 * u, 4.4f * u, 16 * u, 7.8f * u)
-                    lineTo(16 * u, 10.5f * u)
+                rect(4.5f, 10.5f, 15f, 9.5f, 2.4f)
+                path {
+                    moveTo(8f * u, 10.5f * u)
+                    lineTo(8f * u, 7.8f * u)
+                    cubicTo(8f * u, 4.4f * u, 16f * u, 4.4f * u, 16f * u, 7.8f * u)
+                    lineTo(16f * u, 10.5f * u)
                 }
-                drawPath(p, tint, style = st)
+                dot(12f, 15.2f, 1.1f)
             }
             VitalIcon.Door -> {
-                val a = Path().apply {
-                    moveTo(3.5f * u, 17.5f * u); lineTo(3.5f * u, 11.5f * u)
-                    lineTo(5.3f * u, 8.3f * u); lineTo(10.5f * u, 8.3f * u)
-                }
-                drawPath(a, tint, style = st)
-                val b = Path().apply {
-                    moveTo(20.5f * u, 17.5f * u); lineTo(20.5f * u, 11.5f * u)
-                    lineTo(18.7f * u, 8.3f * u); lineTo(13.5f * u, 8.3f * u)
-                }
-                drawPath(b, tint, style = st)
-                line(12 * u, 8.3f * u, 12 * u, 16f * u)
-                line(3.5f * u, 16f * u, 20.5f * u, 16f * u)
+                rect(6f, 3.5f, 12f, 17f, 1.6f)
+                line(4f, 20.5f, 20f, 20.5f)
+                dot(14.4f, 12f, 0.95f)
             }
             VitalIcon.Window -> {
-                drawRoundRect(
-                    tint, o(2.5f, 5.5f), Size(19 * u, 13 * u),
-                    CornerRadius(2.4f * u), style = st
-                )
-                line(9 * u, 6f * u, 9 * u, 18f * u)
-                line(15 * u, 6f * u, 15 * u, 18f * u)
+                rect(4f, 5f, 16f, 14f, 2f)
+                line(4f, 12f, 20f, 12f)
             }
             VitalIcon.Trunk -> {
-                line(3 * u, 16.6f * u, 21 * u, 16.6f * u)
-                val p = Path().apply {
-                    moveTo(6 * u, 16.6f * u); lineTo(6 * u, 9.8f * u)
-                    lineTo(9 * u, 8f * u); lineTo(18.5f * u, 8f * u)
+                rect(3f, 4f, 18f, 4.2f, 1.2f)
+                path {
+                    moveTo(5f * u, 8.2f * u)
+                    lineTo(5f * u, 18.4f * u)
+                    quadraticTo(5f * u, 20f * u, 6.6f * u, 20f * u)
+                    lineTo(17.4f * u, 20f * u)
+                    quadraticTo(19f * u, 20f * u, 19f * u, 18.4f * u)
+                    lineTo(19f * u, 8.2f * u)
                 }
-                drawPath(p, tint, style = st)
-                drawCircle(tint, 1.6f * u, o(8f, 19f), style = Stroke(width = 1.6f * u))
-                drawCircle(tint, 1.6f * u, o(17f, 19f), style = Stroke(width = 1.6f * u))
+                line(10f, 12.3f, 14f, 12.3f)
             }
             VitalIcon.Engine -> {
-                line(12 * u, 3f * u, 12 * u, 9f * u)
-                line(8 * u, 9f * u, 16 * u, 9f * u)
-                val p = Path().apply {
-                    moveTo(6 * u, 12f * u); lineTo(6 * u, 13.5f * u)
-                    cubicTo(6 * u, 16.9f * u, 18 * u, 16.9f * u, 18 * u, 13.5f * u)
-                    lineTo(18 * u, 12f * u)
+                line(10f, 5.5f, 14f, 5.5f)
+                line(12f, 5.5f, 12f, 8.5f)
+                rect(6f, 8.5f, 10f, 8.5f, 2f)
+                path {
+                    moveTo(16f * u, 11.5f * u)
+                    lineTo(19f * u, 11.5f * u)
+                    lineTo(19f * u, 14.5f * u)
+                    lineTo(16f * u, 14.5f * u)
                 }
-                drawPath(p, tint, style = st)
-                line(4.5f * u, 20f * u, 19.5f * u, 20f * u)
+                line(4f, 12.75f, 6f, 12.75f)
             }
             VitalIcon.Tire -> {
-                drawCircle(tint, 8.4f * u, o(12f, 12f), style = Stroke(width = 1.8f * u))
-                line(12 * u, 7.6f * u, 12 * u, 16.4f * u)
-                line(8.4f * u, 12f * u, 15.6f * u, 12f * u)
+                circle(12f, 12f, 8.3f)
+                circle(12f, 12f, 3.1f)
             }
         }
     }

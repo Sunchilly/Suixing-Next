@@ -49,7 +49,8 @@ public final class BootReceiver extends BroadcastReceiver {
         SharedPreferences sp = ctx.getSharedPreferences("dk_vkey", Context.MODE_PRIVATE);
         boolean near = sp.getBoolean(NearUnlockService.PREF_ENABLED, false);
         boolean lock = sp.getBoolean(NearUnlockService.PREF_AUTO_LOCK, false);
-        SxLog.i(TAG, "自启动广播 " + action + " near=" + near + " lock=" + lock);
+        boolean win = NearUnlockService.autoWindowOn(sp);
+        SxLog.i(TAG, "自启动广播 " + action + " near=" + near + " lock=" + lock + " win=" + win);
         try {
             if (ctx.getSharedPreferences("v2key", Context.MODE_PRIVATE)
                     .getBoolean("presence_enabled", false)) {
@@ -59,7 +60,7 @@ public final class BootReceiver extends BroadcastReceiver {
         } catch (Throwable t) {
             SxLog.w(TAG, "恢复 V2 服务失败 " + t);
         }
-        if (!near && !lock) return;
+        if (!near && !lock && !win) return;
         try {
             if (NearUnlockService.start(ctx)) {
                 SxLog.i(TAG, "已随开机/更新重新拉起近车服务");

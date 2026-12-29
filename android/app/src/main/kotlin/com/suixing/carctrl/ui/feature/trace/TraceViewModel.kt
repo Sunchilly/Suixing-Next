@@ -4,18 +4,22 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.suixing.carctrl.ui.CarApi
+import com.suixing.carctrl.ui.CarData
+import com.suixing.carctrl.ui.CarSnapshot
 import com.suixing.carctrl.ui.jnum
 import com.suixing.carctrl.ui.jstr
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /** 轨迹页数据：接口一次返回全部历史行程，按日期筛选是纯界面行为。 */
 data class TraceUiState(
     val all: List<JSONObject> = emptyList(),
     val points: List<Pair<Double, Double>> = emptyList(),
+    val snapshot: CarSnapshot? = null,
     val loading: Boolean = true,
     val err: String = "",
 )
@@ -37,28 +41,59 @@ class TraceViewModel : ViewModel() {
         val app = ctx.applicationContext
         viewModelScope.launch {
             _state.value = _state.value.copy(loading = true, err = "", points = emptyList())
-            val r = CarApi.trajectory(app, "")
+            val next = withTimeoutOrNull(20_000L) {
+                val r = CarApi.trajectory(app, "")
 
-            val pts = mutableListOf<Pair<Double, Double>>()
-            r.optJSONArray("points")?.let { parr ->
-                for (i in 0 until parr.length()) {
-                    val p = parr.optJSONObject(i) ?: continue
-                    val lng = jnum(p, "lng", "lon", "longitude")
-                    val lat = jnum(p, "lat", "latitude")
-                    if (lng != null && lat != null) pts.add(lng to lat)
+                val pts = mutableListOf<Pair<Double, Double>>()
+                r.optJSONArray("points")?.let { parr ->
+                    for (i in 0 until parr.length()) {
+                        val p = parr.optJSONObject(i) ?: continue
+                        val lng = jnum(p, "lng", "lon", "longitude")
+                        val lat = jnum(p, "lat", "latitude")
+                        if (lng != null && lat != null) pts.add(lng to lat)
+                    }
                 }
-            }
 
-            val rows = mutableListOf<JSONObject>()
-            (r.optJSONArray("data") ?: r.optJSONArray("list"))?.let { arr ->
-                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { rows.add(it) }
-            }
+                val rows = mutableListOf<JSONObject>()
+                (r.optJSONArray("data") ?: r.optJSONArray("list"))?.let { arr ->
+                    for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { rows.add(it) }
+                }
 
-            val err = if (rows.isEmpty() && pts.isEmpty()) {
-                jstr(r, "msg", "error").ifEmpty { "暂无轨迹记录" }
-            } else ""
+                val requestError = jstr(r, "msg", "error")
+                val trajectoryFailed = r.optBoolean("ok", true) == false ||
+                    (rows.isEmpty() && pts.isEmpty() && requestError.contains("车辆信息同步中"))
+                val err = if (rows.isEmpty() && pts.isEmpty()) {
+                    requestError.ifEmpty { "暂无轨迹记录" }
+                } else ""
 
-            _state.value = TraceUiState(all = rows, points = pts, loading = false, err = err)
+                var snapshot: CarSnapshot? = null
+                if (!trajectoryFailed) {
+                    snapshot = runCatching { CarData.load(app) }.getOrNull()
+                    // 独立位置接口优先：车况接口可能只带缓存坐标，轨迹页需要最新停车位置。
+                    val locationResponse = runCatching { CarApi.carLocation(app) }.getOrNull()
+                    val locationSnapshot = locationResponse?.let { CarData.locationFrom(it) }
+                    if (locationSnapshot != null) {
+                        snapshot = snapshot?.copy(
+                            lat = locationSnapshot.lat ?: snapshot.lat,
+                            lng = locationSnapshot.lng ?: snapshot.lng,
+                            address = locationSnapshot.address.ifBlank { snapshot.address },
+                            updatedAt = snapshot.updatedAt.ifBlank { locationSnapshot.updatedAt }
+                        ) ?: locationSnapshot
+                    }
+                }
+
+                TraceUiState(
+                    all = rows,
+                    points = pts,
+                    snapshot = snapshot,
+                    loading = false,
+                    err = if (trajectoryFailed) requestError.ifEmpty { "车辆信息同步中，请稍后" } else err
+                )
+            } ?: TraceUiState(
+                loading = false,
+                err = "车辆信息同步超时，请稍后点击刷新"
+            )
+            _state.value = next
         }
     }
 }

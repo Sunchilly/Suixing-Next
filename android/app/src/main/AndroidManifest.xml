@@ -23,10 +23,20 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
 
+    <queries>
+        <package android:name="com.autonavi.minimap" />
+        <package android:name="com.baidu.BaiduMap" />
+        <package android:name="com.tencent.map" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:label="随行"
+        android:label="星驭"
         android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/sx_network"
         android:hardwareAccelerated="true"
@@ -36,7 +46,7 @@
         <activity
             android:name=".ui.NativeMainActivity"
             android:exported="true"
-            android:label="随行"
+            android:label="星驭"
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

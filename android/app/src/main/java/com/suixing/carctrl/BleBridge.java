@@ -169,6 +169,9 @@ public final class BleBridge {
                     .put("autoMsg", sp.getString(com.suixing.carctrl.ble.NearUnlockService.PREF_MSG, ""))
                     .put("autoLock", sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK, false))
                     .put("autoLockAt", sp.getLong(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK_AT, 0L))
+                    .put("autoWindow", com.suixing.carctrl.ble.NearUnlockService.autoWindowOn(sp))
+                    .put("autoWindowAt", sp.getLong(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_WINDOW_AT, 0L))
+                    .put("autoWindowMsg", sp.getString(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_WINDOW_MSG, ""))
                     .put("autoLockMsg", sp.getString(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK_MSG, ""));
             o.put("bgScan", false)
                     .put("autoBindRunning", autoBindRunning)
@@ -252,7 +255,8 @@ public final class BleBridge {
             try {
                 android.content.SharedPreferences vp = context.getSharedPreferences("dk_vkey", Context.MODE_PRIVATE);
                 boolean on = vp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_ENABLED, false)
-                        || vp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK, false);
+                        || vp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK, false)
+                        || com.suixing.carctrl.ble.NearUnlockService.autoWindowOn(vp);
                 checks.put(check("后台检测", true,
                         on ? "应用直连模式：前台服务定时低功耗扫描（已取消系统托管/静默扫描/开机自启）"
                                 : "未开启近车/离车开关"));
@@ -553,7 +557,8 @@ public final class BleBridge {
             android.content.SharedPreferences sp = context.getSharedPreferences("dk_vkey", Context.MODE_PRIVATE);
             if (enable) {
                 com.suixing.carctrl.ble.NearUnlockService.start(context);
-            } else if (!sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK, false)) {
+            } else if (!sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK, false)
+                    && !com.suixing.carctrl.ble.NearUnlockService.autoWindowOn(sp)) {
                 com.suixing.carctrl.ble.NearUnlockService.stop(context);
             }
             o.put("ok", true)
@@ -579,7 +584,8 @@ public final class BleBridge {
             // 让正在运行的前台服务立即按新间隔重排定时（不改动任何开关）
             android.content.SharedPreferences sp = context.getSharedPreferences("dk_vkey", Context.MODE_PRIVATE);
             if (sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_ENABLED, false)
-                    || sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK, false)) {
+                    || sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK, false)
+                    || com.suixing.carctrl.ble.NearUnlockService.autoWindowOn(sp)) {
                 com.suixing.carctrl.ble.NearUnlockService.start(context);
             }
             o.put("ok", true).put("seconds", sec)
@@ -597,12 +603,46 @@ public final class BleBridge {
             android.content.SharedPreferences sp = context.getSharedPreferences("dk_vkey", Context.MODE_PRIVATE);
             sp.edit().putBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK, enable).apply();
             boolean nearUnlock = sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_ENABLED, false);
-            if (enable || nearUnlock) com.suixing.carctrl.ble.NearUnlockService.start(context);
+            boolean autoLock = sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK, false);
+            boolean autoWin = com.suixing.carctrl.ble.NearUnlockService.autoWindowOn(sp);
+            if (enable || nearUnlock || autoLock || autoWin) com.suixing.carctrl.ble.NearUnlockService.start(context);
             else com.suixing.carctrl.ble.NearUnlockService.stop(context);
+            // 锁车/关窗都是加密下发，控车码是必要条件：没设置时后台每轮都会被云端拒绝，
+            // 用户只会看到「自动上锁失败」，所以在打开开关时就把原因说清楚
+            boolean pinReady = com.suixing.carctrl.ApiBridge.hasPin(context);
+            String msg = enable
+                    ? "离车自动上锁已开启：蓝牙断开且熄火未落锁时自动网络上锁"
+                            + (pinReady ? "" : "（本机还没设置控车码，锁车和关窗会下发失败，请先在控车页设置控车码）")
+                    : "离车自动上锁已关闭";
             o.put("ok", true)
                     .put("enabled", enable)
-                    .put("msg", enable ? "离车自动上锁已开启：蓝牙断开且熄火未落锁时自动网络上锁"
-                            : "离车自动上锁已关闭");
+                    .put("pinReady", pinReady)
+                    .put("msg", msg);
+        } catch (Throwable t) {
+            o.put("ok", false).put("enabled", false).put("msg", "设置失败：" + t);
+        }
+        return o;
+    }
+
+    /** 离车自动关窗：独立开关，与自动上锁解耦；离车确认熄火且有窗开时经网络下发关窗。 */
+    public static JSONObject autoWindow(Context context, boolean enable) throws Exception {
+        JSONObject o = new JSONObject();
+        try {
+            android.content.SharedPreferences sp = context.getSharedPreferences("dk_vkey", Context.MODE_PRIVATE);
+            sp.edit().putBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_WINDOW, enable).apply();
+            boolean nearUnlock = sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_ENABLED, false);
+            boolean autoLock = sp.getBoolean(com.suixing.carctrl.ble.NearUnlockService.PREF_AUTO_LOCK, false);
+            if (enable || nearUnlock || autoLock) com.suixing.carctrl.ble.NearUnlockService.start(context);
+            else com.suixing.carctrl.ble.NearUnlockService.stop(context);
+            boolean pinReady = com.suixing.carctrl.ApiBridge.hasPin(context);
+            String msg = enable
+                    ? "离车自动关窗已开启：离车确认熄火且有窗开着时自动关窗"
+                            + (pinReady ? "" : "（本机还没设置控车码，关窗会下发失败，请先在控车页设置控车码）")
+                    : "离车自动关窗已关闭：只上锁，不再自动关窗";
+            o.put("ok", true)
+                    .put("enabled", enable)
+                    .put("pinReady", pinReady)
+                    .put("msg", msg);
         } catch (Throwable t) {
             o.put("ok", false).put("enabled", false).put("msg", "设置失败：" + t);
         }

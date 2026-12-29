@@ -47,23 +47,23 @@ import androidx.compose.ui.unit.sp
  * 保证四个 tab 在底色、卡片、字阶、强调色上完全一致，不出现一片白一片黑。
  */
 object SxUi {
-    val Page = Color(0xFF050A13)
+    val Page = Color(0xFF060B13)
     val Ink = Color(0xFFF2F6FB)
     val InkDim = Color(0xFF8792A1)
     val InkFaint = Color(0x668792A1)
     val Accent = Color(0xFF6EF2C8)
-    val AccentDim = Color(0x246EF2C8)
+    val AccentDim = Color(0x1F6EF2C8)
     val LineAccent = Color(0x4D6EF2C8)
     val Warn = Color(0xFFF0C070)
     val Danger = Color(0xFFE47070)
 
-    val GlassTop = Color(0x0FFFFFFF)
+    val GlassTop = Color(0x12FFFFFF)
     val GlassBottom = Color(0x08FFFFFF)
-    val GlassLine = Color(0x146EF2C8)
+    val GlassLine = Color(0x1A6EF2C8)
     val Inner = Color(0x0BFFFFFF)
-    val InnerLine = Color(0x0F6EF2C8)
+    val InnerLine = Color(0x126EF2C8)
 
-    val cardShape = RoundedCornerShape(18.dp)
+    val cardShape = RoundedCornerShape(20.dp)
     val innerShape = RoundedCornerShape(14.dp)
     val microShape = RoundedCornerShape(10.dp)
 }
@@ -131,7 +131,7 @@ fun SxPage(
                 val h = size.height
                 drawRect(
                     Brush.radialGradient(
-                        colors = listOf(Color(0x166EF2C8), Color(0x00000000)),
+                        colors = listOf(Color(0x106EF2C8), Color(0x00000000)),
                         center = Offset(w / 2f, -h * 0.04f),
                         radius = w * 1.15f
                     ),
@@ -161,7 +161,12 @@ fun SxPage(
                 trailing?.invoke()
             }
             Spacer(Modifier.height(16.dp))
-            content()
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                content()
+            }
             Spacer(Modifier.height(26.dp))
         }
     }
@@ -188,7 +193,7 @@ fun SxPageFixed(
                 val h = size.height
                 drawRect(
                     Brush.radialGradient(
-                        colors = listOf(Color(0x166EF2C8), Color(0x00000000)),
+                        colors = listOf(Color(0x106EF2C8), Color(0x00000000)),
                         center = Offset(w / 2f, -h * 0.04f),
                         radius = w * 1.15f
                     ),
@@ -284,20 +289,11 @@ fun SxSeg(items: List<String>, index: Int, modifier: Modifier = Modifier, onPick
                     .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        s, fontSize = 12.sp,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (on) SxUi.Ink else SxUi.InkDim
-                    )
-                    if (on) {
-                        Spacer(Modifier.height(4.dp))
-                        Box(
-                            Modifier.width(16.dp).height(2.dp)
-                                .clip(RoundedCornerShape(2.dp)).background(SxUi.Accent)
-                        )
-                    }
-                }
+                Text(
+                    s, fontSize = 12.sp,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (on) SxUi.Accent else SxUi.InkDim
+                )
             }
         }
     }

@@ -129,7 +129,7 @@ jobs:
           set -e
           VN="${{ steps.ver.outputs.name }}"
           SRC=android/app/build/outputs/apk/release/app-release.apk
-          OUT="Suixing-UNI-V-${VN}.apk"
+          OUT="星驭-${VN}.apk"
           cp "$SRC" "$OUT"
           SIZE=$(stat -c%s "$OUT")
           SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
@@ -141,7 +141,7 @@ jobs:
       - name: 上传构建产物（每次构建都能下载）
         uses: actions/upload-artifact@v4
         with:
-          name: Suixing-UNI-V-${{ steps.ver.outputs.name }}
+          name: 星驭-${{ steps.ver.outputs.name }}
           path: ${{ steps.apk.outputs.file }}
           retention-days: 30
 
@@ -170,7 +170,7 @@ jobs:
             gh release edit "$TAG" --notes-file /tmp/notes.md
           else
             echo "$NOTES" > /tmp/notes.md
-            gh release create "$TAG" "${{ steps.apk.outputs.file }}" --title "随行 v${{ steps.ver.outputs.name }}" --notes-file /tmp/notes.md
+            gh release create "$TAG" "${{ steps.apk.outputs.file }}" --title "星驭 v${{ steps.ver.outputs.name }}" --notes-file /tmp/notes.md
           fi
 
       - name: 回填更新清单
@@ -211,16 +211,16 @@ jobs:
                           notes.append(s)
           notes = notes[:6]
           if not notes:
-              notes = [f'随行 v{vn}：本次为常规更新，安装后即可使用']
+              notes = [f'星驭 v{vn}：本次为正式版本，安装后即可使用']
           p = pathlib.Path('update/update.json')
           data = json.loads(p.read_text(encoding='utf-8'))
           data.update({
               'versionCode': int(vc),
               'versionName': vn,
-              'apkUrl': f'https://github.com/Sunchilly/Suixing-Key/releases/download/{tag}/{fname}',
+              'apkUrl': f'https://github.com/Sunchilly/Suixing-Next/releases/download/{tag}/{fname}',
               'sizeBytes': int(size),
               'sha256': sha,
-              'pageUrl': 'https://github.com/Sunchilly/Suixing-Key/releases',
+              'pageUrl': 'https://github.com/Sunchilly/Suixing-Next/releases',
               'publishedAt': datetime.date.today().isoformat(),
               'notes': notes,
           })
@@ -232,7 +232,7 @@ jobs:
           if ! git diff --quiet update/update.json; then
             git add update/update.json
             git commit -m "chore(release): 回填 v$VN（$VC）更新清单"
-            git push origin HEAD:main
+            git push origin "HEAD:${GITHUB_REF_NAME}"
           else
             echo "清单无变化，跳过提交"
           fi

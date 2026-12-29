@@ -1,9 +1,9 @@
 # 用构建产物直接生成 update/update.json，避免手填 sizeBytes / sha256 与线上资产对不上。
 #
 # 用法（只打印，不落盘）：
-#   pwsh -File tools\update-manifest.ps1 -Apk dist\Suixing-UNI-V-5.3.4.apk
+#   pwsh -File tools\update-manifest.ps1 -Apk dist\星驭-1.0.0.apk
 # 写入（发版后执行，务必先确认 APK 就是刚上传的那一个）：
-#   pwsh -File tools\update-manifest.ps1 -Apk dist\Suixing-UNI-V-5.3.4.apk -NotesFile notes.txt -Write
+#   pwsh -File tools\update-manifest.ps1 -Apk dist\星驭-1.0.0.apk -NotesFile notes.txt -Write
 #
 # -NotesFile 每行一条更新公告；不传则沿用仓库里现有的 notes。
 
@@ -63,15 +63,17 @@ if (-not [string]::IsNullOrWhiteSpace($NotesFile)) {
     }
     $notes = @($notes | Select-Object -First 6)
 }
-if ($notes.Count -eq 0) { $notes = @("随行 v$vn：本次为常规更新，安装后即可使用") }
+if ($notes.Count -eq 0) { $notes = @("星驭 v$vn：本次为正式版本，安装后即可使用") }
 
+$assetName = "星驭-$vn.apk"
+$encodedAssetName = [Uri]::EscapeDataString($assetName)
 $manifest = [ordered]@{
     versionCode = $vc
     versionName = $vn
-    apkUrl      = "https://github.com/Sunchilly/Suixing-Key/releases/download/$Tag/Suixing-UNI-V-$vn.apk"
+    apkUrl      = "https://github.com/Sunchilly/Suixing-Next/releases/download/$Tag/$encodedAssetName"
     sizeBytes   = $size
     sha256      = $sha
-    pageUrl     = "https://github.com/Sunchilly/Suixing-Key/releases"
+    pageUrl     = "https://github.com/Sunchilly/Suixing-Next/releases"
     publishedAt = (Get-Date -Format 'yyyy-MM-dd')
     notes       = @($notes)
 }

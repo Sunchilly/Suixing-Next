@@ -114,6 +114,9 @@ object CarApi {
     suspend fun setAutoLock(ctx: Context, on: Boolean): JSONObject =
         call(ctx, "bleAutoLock", JSONObject().put("enable", on))
 
+    suspend fun setAutoWindow(ctx: Context, on: Boolean): JSONObject =
+        call(ctx, "bleAutoWindow", JSONObject().put("enable", on))
+
     suspend fun setCtrlMode(ctx: Context, mode: String): JSONObject =
         call(ctx, "bleSetMode", JSONObject().put("mode", mode))
 
@@ -131,6 +134,8 @@ object CarApi {
 
     suspend fun trajectory(ctx: Context, date: String): JSONObject =
         call(ctx, "trajectory", JSONObject().put("date", date))
+
+    suspend fun carLocation(ctx: Context): JSONObject = call(ctx, "carLocation")
 
     suspend fun maint(ctx: Context): JSONObject = call(ctx, "maintInfo")
 

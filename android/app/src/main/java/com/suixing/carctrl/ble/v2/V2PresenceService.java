@@ -155,7 +155,7 @@ public class V2PresenceService extends Service implements V2GattLink.Listener {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CH) : new Notification.Builder(this);
-        return b.setContentTitle("随行 · 蓝牙车钥匙")
+        return b.setContentTitle("星驭 · 蓝牙车钥匙")
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
                 .setContentIntent(pi)

@@ -17,6 +17,7 @@ import android.os.IBinder;
 
 import com.suixing.carctrl.BleBridge;
 import com.suixing.carctrl.R;
+import com.suixing.carctrl.WidgetLogic;
 import com.suixing.carctrl.key.DigitalKeyMaterial;
 import com.suixing.carctrl.key.DigitalKeyRepository;
 
@@ -81,6 +82,51 @@ public final class NearUnlockService extends Service {
     public static final String PREF_AUTO_LOCK_AT = "auto_lock_at";
     public static final String PREF_AUTO_LOCK_MSG = "auto_lock_msg";
     private static final long AUTO_LOCK_COOLDOWN_MS = 10 * 60 * 1000L; // 10 分钟内不重复下发
+    /** 自动关窗冷却：车端车窗状态回报有延迟，同一组车窗 10 分钟内不重复下发关窗。 */
+    private static final long AUTO_WINDOW_COOLDOWN_MS = 10 * 60 * 1000L;
+    /** 关窗失败后的短重试间隔（与上锁失败同口径）。 */
+    private static final long AUTO_WINDOW_RETRY_MS = 60_000L;
+    /** 连续关窗失败达到该次数后转为长冷却，避免车端关不动时每两分钟反复唤醒车机。 */
+    private static final int AUTO_WINDOW_MAX_RETRY = 3;
+    /** 只开「自动关窗」时的慢轮询间隔：没有上锁周期帮着刷新车况，靠自己每 15 分钟读一次。 */
+    private static final long WINDOW_ONLY_RECHECK_MS = 15 * 60 * 1000L;
+    public static final String PREF_LAST_AUTO_WINDOW = "auto_last_window_at";
+    public static final String PREF_AUTO_WINDOW_FAIL = "auto_window_fail_count";
+    /**
+     * 离车自动关窗的独立开关：与自动上锁解耦。
+     * 关掉它 = 只上锁不关窗；关掉上锁但留着它 = 只关窗不锁车。
+     * 用户从没拨过这个开关时**跟随自动上锁**：开着上锁就顺带关窗（旧版行为），
+     * 两个开关都关掉的存量用户不会因为升级而突然常驻后台读车况。
+     */
+    public static final String PREF_AUTO_WINDOW = "auto_window_enabled";
+    /** 只开自动关窗时的状态位（与上锁状态分开记，诊断时不会把关窗事件读成一次上锁）。 */
+    public static final String PREF_AUTO_WINDOW_AT = "auto_window_at";
+    public static final String PREF_AUTO_WINDOW_MSG = "auto_window_msg";
+
+    /** 自动关窗是否开启：显式设置过就按设置值，否则跟随自动上锁开关。 */
+    public static boolean autoWindowOn(android.content.SharedPreferences sp) {
+        if (sp.contains(PREF_AUTO_WINDOW)) return sp.getBoolean(PREF_AUTO_WINDOW, false);
+        return sp.getBoolean(PREF_AUTO_LOCK, false);
+    }
+    /** 最近一次确认上锁成功的时刻：云端车况若比它更早，说明快照没刷新，不再重复下发上锁。 */
+    public static final String PREF_LOCK_CONFIRMED = "auto_lock_confirmed_at";
+    /** 上锁成功后的「信自己」窗口：这段时间内只要车况快照早于上锁时刻，就跳过重复上锁。 */
+    private static final long AUTO_LOCK_CONFIRM_HOLD_MS = 30 * 60 * 1000L;
+    /**
+     * 云端时间戳与本机时间偏差超过 6 小时，就当它不可比（云端不带时区，可能给的是 UTC）。
+     * 这时整段「旧快照豁免」不生效：宁可多下一次幂等上锁，也不能因为算错时区漏锁。
+     */
+    private static final long STALE_SNAPSHOT_MAX_SKEW_MS = 6 * 60 * 60 * 1000L;
+    /** 判定用的车况快照足够新（≤20 秒）时才交给 safety-gate 复用，否则让它自己回读一次实时车况。 */
+    private static final long AUTO_LOCK_PREFETCH_FRESH_MS = 20_000L;
+    /** 车况快照缓存（锁态 / 发动机 / 车窗共用一份，TTL 内不重复请求云端）。 */
+    public static final String PREF_CAR_SNAP = "car_snapshot";
+    public static final String PREF_CAR_SNAP_AT = "car_snapshot_at";
+    /**
+     * 解锁待发标志：车况里出现过「不在解锁距离内」，下一轮才允许自动解锁。
+     * 只有「重新接近」这个上升沿才解锁，人一直待在车边（含车内手动锁车静默期到期）不再触发。
+     */
+    public static final String PREF_UNLOCK_ARMED = "auto_unlock_armed";
 
     private ScheduledExecutorService exec;
     /** 当前已排定的检测间隔（秒）：间隔变化时才重排定时器，避免被扫描唤醒反复重启打断在途链路。 */
@@ -241,7 +287,24 @@ public final class NearUnlockService extends Service {
         try {
             java.util.List<String> macs = BleScanner.knownMacs(this);
             if (macs != null && !macs.isEmpty()) NearbyScanService.register(this, macs.get(0));
-        } catch (Throwable ignored) { SxLog.quiet("NearUnlockService", ignored); }    }
+        } catch (Throwable ignored) { SxLog.quiet("NearUnlockService", ignored); }
+        // 解锁待发标志恢复：进程重启本身不算一次「到达」，否则人在车里锁着门、进程被系统重启后
+        // 会补一次自动解锁；只有真正走远 / 链路断开重连后才重新允许。
+        // 首次安装（没有这个键）按允许处理，保证第一次靠近就能解锁。
+        try {
+            SharedPreferences sp0 = prefs();
+            unlockArmed = !sp0.contains(PREF_UNLOCK_ARMED);
+            sp0.edit().putBoolean(PREF_UNLOCK_ARMED, unlockArmed).apply();
+            trackedLockState = sp0.getInt(PREF_LOCK_SEEN, -2);
+        } catch (Throwable ignored) { SxLog.quiet("NearUnlockService", ignored); }
+        // 冷启动宽限：进程刚起来时内存里没有任何「刚在场」的证据，PREF_LAST_SEEN 可能是几小时前，
+        // 直接走 awayGate 会把人正坐着的车当成「已离车」而上锁。首轮先记一次在场，争取一个观察窗口。
+        try {
+            long seen = prefs().getLong(PREF_LAST_SEEN, 0L);
+            long now = System.currentTimeMillis();
+            if (seen <= 0L || now - seen > LINK_AWAY_MS) noteSeen(now);
+        } catch (Throwable ignored) { SxLog.quiet("NearUnlockService", ignored); }
+    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -269,8 +332,9 @@ public final class NearUnlockService extends Service {
         }
         boolean near = prefs().getBoolean(PREF_ENABLED, false);
         boolean lock = prefs().getBoolean(PREF_AUTO_LOCK, false);
-        // 两个开关都关闭：立即结束服务，后台完全停止，绝不自动运行
-        if (!near && !lock) {
+        boolean win = autoWindowOn(prefs());
+        // 三个开关都关闭：立即结束服务，后台完全停止，绝不自动运行
+        if (!near && !lock && !win) {
             loopIntervalSec = 0;
             shutdown();
             BleBackgroundScan.stop(this);
@@ -280,11 +344,26 @@ public final class NearUnlockService extends Service {
             return START_NOT_STICKY;
         }
         try {
-            long sec = intervalSec(this);
-            String title = near && lock ? "近车解锁 · 离车上锁" : (lock ? "离车自动上锁运行中" : "近车自动解锁运行中");
-            String text = near && lock ? "熄火时：约 1~2 米自动解锁，离开 90 秒且未落锁自动上锁；发动机运行中不动作"
-                    : (lock ? "熄火且离开车辆 90 秒未落锁时自动上锁；发动机运行中不动作"
-                    : "保持与车机的蓝牙长效连接，约 1~2 米内自动解锁；发动机运行中不动作");
+            String title;
+            if (near && lock && win) title = "近车解锁 · 离车上锁 · 离车关窗";
+            else if (near && lock) title = "近车解锁 · 离车上锁";
+            else if (lock) title = win ? "离车自动上锁 · 关窗运行中" : "离车自动上锁运行中";
+            else if (near) title = win ? "近车自动解锁 · 离车关窗" : "近车自动解锁运行中";
+            else title = "离车自动关窗运行中";
+            String text;
+            if (near) {
+                text = "熄火时：约 1~2 米自动解锁"
+                        + (lock && win ? "，离开 90 秒未落锁自动上锁并关窗"
+                        : lock ? "，离开 90 秒未落锁自动上锁（不关窗）"
+                        : win ? "，离开 90 秒自动关窗（不上锁）" : "")
+                        + "；发动机运行中不动作";
+            } else if (lock && win) {
+                text = "熄火且离开车辆 90 秒未落锁时自动上锁并关窗；发动机运行中不动作";
+            } else if (lock) {
+                text = "熄火且离开车辆 90 秒未落锁时自动上锁（不关窗）；发动机运行中不动作";
+            } else {
+                text = "熄火且离开车辆 90 秒后，有窗开着自动关窗（不上锁）；发动机运行中不动作";
+            }
             Notification n = buildNotification(title, text);
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
@@ -403,6 +482,11 @@ public final class NearUnlockService extends Service {
     private static final long[] PROBE_BACKOFF_MS = {3000L, 5000L, 8000L, 12000L, 18000L, 25000L, 30000L};
     /** 断开多久判定为离车，触发自动上锁判定。 */
     private static final long LINK_AWAY_MS = 90_000L;
+    /**
+     * 链路断开多久才算「真的离开」并重新允许自动解锁。
+     * 车里信号抖动 3~5 秒就断一次的链路不算到达事件，否则人坐在锁着的车里会被反复解锁。
+     */
+    private static final long LINK_ARM_MIN_AWAY_MS = 60_000L;
     /** 弱信号阈值：链路还挂着但信号低于它，视为「已不在车旁」——防 GATT 假死（没断、人已走）。 */
     private static final int LINK_WEAK_RSSI = -88;
     /** WiFi 强信号（在家里/公司固定点）时不主动探测，省掉无意义的车机唤醒。 */
@@ -474,6 +558,26 @@ public final class NearUnlockService extends Service {
     private long linkLostAt = 0L;
     private long nearSince = 0L;
     private String lastNotifText = "";
+    private String lastNotifTitle = "";
+    private long lastNotifAt = 0L;
+    /** 通知最小重建间隔：距离文案 1 米级抖动不重建通知（状态变化不受此限）。 */
+    private static final long NOTIF_MIN_INTERVAL_MS = 10_000L;
+    /** 自动上锁流程是否在跑：整段判定 + 下发放在独立线程，避免阻塞 2 秒一轮的 RSSI 轮询。 */
+    private volatile boolean autoLockRunning = false;
+    /** 解锁待发标志的内存镜像（默认允许一次）：只在状态翻转时落盘，不每轮读 prefs。 */
+    private boolean unlockArmed = true;
+    /** 状态 / 链路落盘的节流记录：文案没变、信号没明显变化就不写盘，省掉每 2 秒一轮的 SharedPreferences 写。 */
+    private long lastStateWriteAt = 0L;
+    private int lastStateRssi = Integer.MIN_VALUE;
+    private String lastStateMsg = "";
+    private long lastLinkWriteAt = 0L;
+    private int lastLinkRssiSaved = Integer.MIN_VALUE;
+    private String lastLinkMsg = "";
+    private String lastLinkStateName = "";
+    /** 最近观察到的锁态（内存镜像，用于判断「0→1 手动上锁」这类跳变，避免每轮写盘）。 */
+    private int trackedLockState = -2;
+    /** 「已解锁不再下发」计数节流：每 60 秒最多自增一次。 */
+    private long lastSkipCountAt = 0L;
 
     /** 自续期循环：跑完一轮再决定下一轮的间隔，长效连接 2 秒一轮，探测失败按退避拉长。 */
     private void linkTick(long gen) {
@@ -494,7 +598,8 @@ public final class NearUnlockService extends Service {
         final SharedPreferences sp = prefs();
         final boolean nearEnabled = sp.getBoolean(PREF_ENABLED, false);
         final boolean lockEnabled = sp.getBoolean(PREF_AUTO_LOCK, false);
-        if (!nearEnabled && !lockEnabled) {
+        final boolean windowEnabled = autoWindowOn(sp);
+        if (!nearEnabled && !lockEnabled && !windowEnabled) {
             loopIntervalSec = 0;
             shutdown();
             BleBackgroundScan.stop(this);
@@ -507,13 +612,16 @@ public final class NearUnlockService extends Service {
         if (!BlePermissions.hasAll(this) || !BlePermissions.adapterEnabled(this)) {
             try { BleBridge.sharedEngine(this).release(); } catch (Throwable ignored) { SxLog.quiet("NearUnlockService", ignored); }
             saveLinkState("paused", 0, "权限或蓝牙未就绪");
-            if (lockEnabled) maybeAutoLock(now, "权限或蓝牙未就绪");
+            // 关掉蓝牙/收回权限不等于人已离车：必须和链路断开一样先过 90 秒离车判定
+            maybeAutoLockIfAway(now, "权限或蓝牙未就绪");
             return 10_000L;
         }
         BleEngine engine = BleBridge.sharedEngine(this);
         // 离车兜底：先判一次再让路。后面任何分支（让路、未解锁、WiFi 省电、权限停顿）提前 return，
         // 都不会漏掉上锁判定——这是「链路假死也不至于永不落锁」的唯一保险。
-        awayGate(now, engine, lockEnabled);
+        // 上锁或关窗任一开着都要跑离车兜底：只开「自动关窗」时同样靠它触发
+        awayGate(now, engine, lockEnabled || windowEnabled);
+        tickUnlockArm(now, engine);
         if (engine.isBusy()) {
             return 1500L; // 手动控车/建链优先，后台让路
         }
@@ -574,6 +682,9 @@ public final class NearUnlockService extends Service {
             if (linkUpAt == 0L) {
                 linkUpAt = now;
                 sp.edit().putLong(PREF_LINK_SINCE, now).apply();
+                // 只有「断开 ≥60 秒又连上」才算一次新的到达；3~5 秒的断链重连是人还在车里，
+                // 不能重新上膛，否则车内被锁门后信号一抖就会被自动解锁
+                if (linkLostAt > 0L && now - linkLostAt >= LINK_ARM_MIN_AWAY_MS) armUnlock();
             }
             if (rssi >= LINK_WEAK_RSSI) noteSeen(now); // 信号够强才算确认在场，弱到不可用即停止刷新
             handleLinkedRssi(engine, rssi, nearEnabled);
@@ -686,25 +797,54 @@ public final class NearUnlockService extends Service {
     }
 
     /**
+     * 读一份车况快照：`LOCK_STATE_TTL_MS` 内直接复用上一份，锁态 / 发动机 / 车窗 / 上锁前复核共用这一份。
+     * 以前锁态和发动机状态各读一次云端、上锁前的安全闸又读一次，一次判定要打三遍车况接口，
+     * 既慢又反复唤醒 T-BOX；现在一次判定最多读一次。
+     *
+     * @param force true=忽略缓存强制读云端（上锁判定、上锁成功后的复核用）
+     * @param wake  true=先唤醒休眠 T-BOX 再读，拿到的才是刚发生的状态（仅上锁成功后复核用）
+     */
+    private JSONObject carSnapshot(long now, boolean force, boolean wake) {
+        SharedPreferences sp = prefs();
+        if (!force && now - sp.getLong(PREF_CAR_SNAP_AT, 0L) < LOCK_STATE_TTL_MS) {
+            String s = sp.getString(PREF_CAR_SNAP, "");
+            if (!s.isEmpty()) {
+                try {
+                    JSONObject c = new JSONObject(s);
+                    if (c.length() > 0) return c;
+                } catch (Throwable ignored) { SxLog.quiet(TAG, ignored); }
+            }
+        }
+        try {
+            com.suixing.carctrl.ApiBridge api = new com.suixing.carctrl.ApiBridge(this, 8000);
+            JSONObject req = new JSONObject();
+            if (wake) req.put("wake", true);
+            JSONObject out = new JSONObject(api.dispatch("status", req));
+            JSONObject car = out.optJSONObject("carStatus");
+            if (car != null && car.length() > 0) {
+                sp.edit().putString(PREF_CAR_SNAP, car.toString())
+                        .putLong(PREF_CAR_SNAP_AT, System.currentTimeMillis()).apply();
+                return car;
+            }
+        } catch (Throwable t) {
+            SxLog.w(TAG, "车况快照读取失败", t);
+        }
+        return null;
+    }
+
+    /**
      * 取当前车辆锁状态（1 已上锁 / 0 已解锁 / -1 未知）。
-     * 优先用 {@link #LOCK_STATE_TTL_MS} 内的缓存，过期才请求云端车况；
-     * 请求失败也记时间戳，避免车况接口异常时每轮扫描都去唤醒车机。
+     * 优先用 {@link #LOCK_STATE_TTL_MS} 内的缓存，过期才走共用快照读云端。
      */
     private int lockStateNow(long now) {
         SharedPreferences sp = prefs();
         long at = sp.getLong(PREF_LOCK_STATE_AT, 0L);
         int cached = sp.getInt(PREF_LOCK_STATE, -1);
         if (at > 0L && now - at < LOCK_STATE_TTL_MS) return cached;
-        int state = -1;
-        try {
-            com.suixing.carctrl.ApiBridge api = new com.suixing.carctrl.ApiBridge(this, 8000);
-            JSONObject out = new JSONObject(api.dispatch("status", new JSONObject()));
-            JSONObject car = out.optJSONObject("carStatus");
-            if (car != null && car.length() > 0) state = isLocked(car) ? 1 : 0;
-            SxLog.i(TAG, "锁状态查询 locked=" + state + " " + com.suixing.carctrl.CarState.brief(car));
-        } catch (Throwable t) {
-            SxLog.w(TAG, "锁状态查询失败", t);
-        }
+        JSONObject car = carSnapshot(now, false, false);
+        // 三态：车门字段全缺时保持 -1（未知），不能落成 0——落成 0 会让「已解锁不再下发」把自动解锁整段挡掉
+        int state = car == null ? -1 : com.suixing.carctrl.CarState.lockState(car);
+        SxLog.i(TAG, "锁状态查询 locked=" + state + " " + com.suixing.carctrl.CarState.brief(car));
         sp.edit().putInt(PREF_LOCK_STATE, state).putLong(PREF_LOCK_STATE_AT, now).apply();
         return state;
     }
@@ -712,23 +852,16 @@ public final class NearUnlockService extends Service {
     /**
      * 取当前发动机状态（1 运行 / 0 熄火 / -1 未知）。
      * 发动机运行中绝不下发解锁，也绝不下发上锁——这是最高优先级的一道闸。
-     * 与锁状态共用同一份 {@link #LOCK_STATE_TTL_MS} 缓存窗口，避免每轮都打云端。
+     * 与锁状态共用同一份车况快照（见 {@link #carSnapshot}），同一次判定只读一次云端。
      */
     private int engineStateNow(long now) {
         SharedPreferences sp = prefs();
         long at = sp.getLong(PREF_ENGINE_STATE_AT, 0L);
         int cached = sp.getInt(PREF_ENGINE_STATE, -1);
         if (at > 0L && now - at < LOCK_STATE_TTL_MS) return cached;
-        int state = -1;
-        try {
-            com.suixing.carctrl.ApiBridge api = new com.suixing.carctrl.ApiBridge(this, 8000);
-            JSONObject out = new JSONObject(api.dispatch("status", new JSONObject()));
-            JSONObject car = out.optJSONObject("carStatus");
-            if (car != null && car.length() > 0) state = com.suixing.carctrl.CarState.engineState(car);
-            SxLog.i(TAG, "发动机状态查询 engine=" + state);
-        } catch (Throwable t) {
-            SxLog.w(TAG, "发动机状态查询失败", t);
-        }
+        JSONObject car = carSnapshot(now, false, false);
+        int state = car == null ? -1 : com.suixing.carctrl.CarState.engineState(car);
+        SxLog.i(TAG, "发动机状态查询 engine=" + state);
         sp.edit().putInt(PREF_ENGINE_STATE, state).putLong(PREF_ENGINE_STATE_AT, now).apply();
         return state;
     }
@@ -740,8 +873,10 @@ public final class NearUnlockService extends Service {
 
     /**
      * 离车兜底判定（多信号交叉，不只看 GATT 断开）：
-     * 条件 = 开关已开 + 当前未保持链路 + 距最后一次确认在场 ≥ {@link #LINK_AWAY_MS}。
-     * 这样即使 WiFi 省电分支、控车让路分支提前 return，或者 GATT 假死不断开，也一定会走到上锁判定。
+     * 条件 = 上锁或关窗任一开着 + 当前未保持链路 + 距最后一次确认在场 ≥ {@link #LINK_AWAY_MS}。
+     * 这样即使 WiFi 省电分支、控车让路分支提前 return，或者 GATT 假死不断开，也一定会走到上锁/关窗判定。
+     *
+     * @param lockEnabled 自动上锁是否开（关窗开关也开时传 true，让兜底照常触发）
      */
     private void awayGate(long now, BleEngine engine, boolean lockEnabled) {
         if (!lockEnabled) return;
@@ -756,15 +891,53 @@ public final class NearUnlockService extends Service {
                 + ((now - lastSeen) / 1000) + " 秒");
     }
 
+    /**
+     * 只在链路真的断了足够久（{@link #LINK_ARM_MIN_AWAY_MS}）时才重新允许自动解锁。
+     * 蓝牙被关、权限被收回、界面把服务重开都不刷新这个窗口——它们都不代表「人走远了」。
+     */
+    private void tickUnlockArm(long now, BleEngine engine) {
+        if (engine != null && engine.isLinked()) return;
+        if (linkLostAt <= 0L || now - linkLostAt < LINK_ARM_MIN_AWAY_MS) return;
+        armUnlock();
+    }
+
+    /**
+     * 「没有可用链路」类分支的上锁入口：先过 90 秒离车判定（{@link #LINK_AWAY_MS}）再走上锁判定。
+     * 蓝牙关掉 / 定位权限被收回时人很可能正坐在车里，这条分支以前直接判离车，会把车里的人锁住。
+     */
+    private void maybeAutoLockIfAway(long now, String reason) {
+        if (!prefs().getBoolean(PREF_AUTO_LOCK, false) && !autoWindowOn(prefs())) return;
+        long lastSeen = prefs().getLong(PREF_LAST_SEEN, 0L);
+        if (lastSeen <= 0L || now - lastSeen < LINK_AWAY_MS) return;
+        maybeAutoLock(now, reason + "，" + ((now - lastSeen) / 1000) + " 秒未确认在场");
+    }
+
     /** 记录一次「已解锁」判定：车被重新上锁或真正下发过一次解锁后要清零。 */
     private void noteUnlockSkipped(long now, int rssi, double dist) {
         SharedPreferences sp = prefs();
-        int skips = sp.getInt(PREF_UNLOCK_SKIP, 0) + 1;
-        sp.edit().putInt(PREF_UNLOCK_SKIP, skips)
-                .putLong(PREF_LAST_UNLOCK, now)   // 顺延冷却，下一轮先不查也不再刷
-                .apply();
+        // 人坐在已解锁的车里时，2 秒一轮都会走到这里：计数最多 60 秒自增一次、也不再顺延冷却，
+        // 否则后台每 2 秒写两三次 SharedPreferences，长时间停在车边纯耗电
+        if (now - lastSkipCountAt >= 60_000L) {
+            lastSkipCountAt = now;
+            int skips = sp.getInt(PREF_UNLOCK_SKIP, 0) + 1;
+            sp.edit().putInt(PREF_UNLOCK_SKIP, skips).apply();
+            appendLinkEvent("跳过解锁：车辆已处于解锁状态 rssi=" + rssi + "（连续 " + skips + " 次）");
+        }
         saveState(now, rssi, dist, "车辆已解锁 · " + BleScanner.describe(dist) + "，不再重复下发解锁");
-        appendLinkEvent("跳过解锁：车辆已处于解锁状态 rssi=" + rssi + "（连续 " + skips + " 次）");
+    }
+
+    /** 上膛：允许下一次进入解锁距离时下发解锁（状态没变就不写盘）。 */
+    private void armUnlock() {
+        if (unlockArmed) return;
+        unlockArmed = true;
+        prefs().edit().putBoolean(PREF_UNLOCK_ARMED, true).apply();
+    }
+
+    /** 消耗掉这次「到达」事件：只有走远 / 重新建链后才重新上膛。 */
+    private void disarmUnlock() {
+        if (!unlockArmed) return;
+        unlockArmed = false;
+        prefs().edit().putBoolean(PREF_UNLOCK_ARMED, false).apply();
     }
 
     /**
@@ -775,16 +948,23 @@ public final class NearUnlockService extends Service {
     private void trackLockState(long now) {
         SharedPreferences sp = prefs();
         int st = lockStateNow(now);              // 有 LOCK_STATE_TTL_MS 缓存，不会每轮都打云端
-        int prev = sp.getInt(PREF_LOCK_SEEN, -1);
+        int prev = trackedLockState;             // 内存镜像，状态没变就不写盘
         if (st == 0) {
-            if (sp.getLong(PREF_MANUAL_LOCK, 0L) > 0L) appendLinkEvent("车辆已解锁，解除手动锁车静默");
-            sp.edit().putInt(PREF_LOCK_SEEN, 0).putLong(PREF_MANUAL_LOCK, 0L).apply();
+            long manual = sp.getLong(PREF_MANUAL_LOCK, 0L);
+            if (prev == 0 && manual <= 0L) return;
+            if (manual > 0L) appendLinkEvent("车辆已解锁，解除手动锁车静默");
+            sp.edit().putInt(PREF_LOCK_SEEN, 0).putLong(PREF_MANUAL_LOCK, 0L)
+                    .putLong(PREF_LOCK_CONFIRMED, 0L).apply();
+            trackedLockState = 0;
         } else if (st == 1) {
             if (prev == 0) {
                 sp.edit().putLong(PREF_MANUAL_LOCK, now).putLong(PREF_LAST_UNLOCK, now).apply();
                 appendLinkEvent("检测到近处手动上锁，进入 " + (MANUAL_LOCK_SILENCE_MS / 60000) + " 分钟自动解锁静默");
             }
-            sp.edit().putInt(PREF_LOCK_SEEN, 1).apply();
+            if (prev != 1) {
+                sp.edit().putInt(PREF_LOCK_SEEN, 1).apply();
+                trackedLockState = 1;
+            }
         }
     }
 
@@ -814,6 +994,8 @@ public final class NearUnlockService extends Service {
         if (!nearEnabled) return;
         if (rssi < BleScanner.NEAR_RSSI) {
             nearSince = 0L;
+            // 走远一次＝重新上膛：下次进入解锁距离才算「重新接近」
+            armUnlock();
             saveState(now, rssi, dist, "链路保持中 · " + BleScanner.describe(dist) + "，未到解锁距离");
             return;
         }
@@ -843,6 +1025,12 @@ public final class NearUnlockService extends Service {
             return;
         }
         if (alreadyUnlockedNearby(now, rssi, dist)) return;
+        // 只有「重新接近」才解锁：人一直待在车边（含车内手动锁车静默期到期）不算到达事件，
+        // 否则静默期一过就会在车里被自动解锁
+        if (!unlockArmed) {
+            saveState(now, rssi, dist, "已在近处 · " + BleScanner.describe(dist) + "，需重新离开再接近才解锁");
+            return;
+        }
         DigitalKeyMaterial m = autoKey();
         if (m == null) return;
         // 不预认证：链路在就直接下发；车机若因会话过期拒绝，execute 内部会原地补认证后重发
@@ -850,12 +1038,17 @@ public final class NearUnlockService extends Service {
         engine.updateRssi(rssi);
         boolean ok = engine.execute(m, BleEngine.Command.UNLOCK);
         nearSince = 0L;
+        // 一次尝试就消耗掉这次「到达」事件：成功不必再说，失败下一轮也不再每 2 秒重试，
+        // 等真正走远再靠近（或链路重连）才允许下一次
+        disarmUnlock();
         if (ok) {
             sp.edit().putLong(PREF_LAST_UNLOCK, now).putInt(PREF_UNLOCK_SKIP, 0)
                     .putInt(PREF_LOCK_STATE, 0).putLong(PREF_LOCK_STATE_AT, now)
-                    .putLong(PREF_MANUAL_LOCK, 0L).putInt(PREF_LOCK_SEEN, 0).apply();
+                    .putLong(PREF_MANUAL_LOCK, 0L).putInt(PREF_LOCK_SEEN, 0)
+                    .putLong(PREF_LOCK_CONFIRMED, 0L).apply();
             saveState(now, rssi, dist, "已自动解锁（长效连接）");
             appendLinkEvent("自动解锁成功 rssi=" + rssi);
+            syncWidgetUnlocked(now);
         } else {
             saveState(now, rssi, dist, "自动解锁未确认：" + engine.lastError());
             appendLinkEvent("自动解锁失败 " + engine.lastError());
@@ -873,9 +1066,14 @@ public final class NearUnlockService extends Service {
         lastLinkRssi = Integer.MIN_VALUE;
         try { BleBridge.sharedEngine(this).release(); } catch (Throwable ignored) { SxLog.quiet("NearUnlockService", ignored); }
         nearSince = 0L;
+        // 这里不再立刻上膛：链路断 3 秒也可能是车内信号抖动，重新允许解锁统一交给
+        // tickUnlockArm 在「断开满 60 秒」后才做（人真的走远才该允许下一次到达解锁）
         saveLinkState("probing", 0, reason == null || reason.isEmpty() ? "未连接，等待重试" : reason);
         if (sp.getBoolean(PREF_AUTO_LOCK, false) && now - linkLostAt >= LINK_AWAY_MS) {
             maybeAutoLock(now, "长效连接已断开");
+        } else if (autoWindowOn(sp) && now - linkLostAt >= LINK_AWAY_MS) {
+            // 只开了「自动关窗」没开「自动上锁」时，链路断开同样要触发一轮离车关窗
+            maybeAutoLock(now, "长效连接已断开（自动关窗）");
         }
     }
 
@@ -895,13 +1093,29 @@ public final class NearUnlockService extends Service {
         }
     }
 
+    /**
+     * 链路状态落盘 + 通知。人坐在车边时这个方法每 2 秒被调一次，
+     * 所以只在「状态、文案变了」或「RSSI 变化 ≥3 dBm」或「距上次落盘 ≥30 秒」时才真正写盘，
+     * 通知仍按 5 dBm 量化去重，避免长期驻留时每 2 秒写一遍 SharedPreferences。
+     */
     private void saveLinkState(String state, int rssi, String msg) {
-        SharedPreferences.Editor ed = prefs().edit()
-                .putString(PREF_LINK_STATE, state)
-                .putLong(PREF_LINK_AT, System.currentTimeMillis());
-        if (rssi != 0) ed.putInt(PREF_LINK_RSSI, rssi);
-        if (msg != null) ed.putString(PREF_LINK_MSG, msg);
-        ed.apply();
+        long now = System.currentTimeMillis();
+        boolean stateChanged = !state.equals(lastLinkStateName);
+        boolean msgChanged = msg != null && !msg.equals(lastLinkMsg);
+        boolean rssiMoved = rssi != 0 && Math.abs(rssi - lastLinkRssiSaved) >= 3;
+        boolean due = now - lastLinkWriteAt >= 30_000L;
+        if (stateChanged || msgChanged || rssiMoved || due) {
+            lastLinkWriteAt = now;
+            lastLinkStateName = state;
+            if (msg != null) lastLinkMsg = msg;
+            if (rssi != 0) lastLinkRssiSaved = rssi;
+            SharedPreferences.Editor ed = prefs().edit()
+                    .putString(PREF_LINK_STATE, state)
+                    .putLong(PREF_LINK_AT, now);
+            if (rssi != 0) ed.putInt(PREF_LINK_RSSI, rssi);
+            if (msg != null) ed.putString(PREF_LINK_MSG, msg);
+            ed.apply();
+        }
         if ("linked".equals(state) && rssi != 0) {
             // RSSI 量化到 5dBm 一档：否则每 2 秒 ±1dBm 抖动都会重建一次通知，白耗电还闪
             int q = Math.round(rssi / 5f) * 5;
@@ -917,7 +1131,14 @@ public final class NearUnlockService extends Service {
     private void updateNotification(String title, String text) {
         String key = title + "|" + text;
         if (key.equals(lastNotifText)) return;
+        long now = System.currentTimeMillis();
+        boolean stateChanged = !title.equals(lastNotifTitle);
+        // 距离文案是 1 米级的，人站车边走两步就变一次：同状态下 10 秒内最多重建一次通知，
+        // 状态切换（linked/probing/paused）不受限。节流时不更新 key，下一轮还会补上最新文案。
+        if (!stateChanged && now - lastNotifAt < NOTIF_MIN_INTERVAL_MS) return;
         lastNotifText = key;
+        lastNotifTitle = title;
+        lastNotifAt = now;
         // 状态文案变化时落一条日志：真机排查时不必靠通知栏，直接看这一步卡在哪个分支
         SxLog.i(TAG, "状态 " + title + (text == null || text.isEmpty() ? "" : " · " + text));
         try {
@@ -951,6 +1172,9 @@ public final class NearUnlockService extends Service {
         try {
             o.put("enabled", sp.getBoolean(PREF_ENABLED, false));
             o.put("autoLock", sp.getBoolean(PREF_AUTO_LOCK, false));
+            o.put("autoWindow", autoWindowOn(sp));
+            o.put("autoWindowAt", sp.getLong(PREF_AUTO_WINDOW_AT, 0L));
+            o.put("autoWindowMsg", sp.getString(PREF_AUTO_WINDOW_MSG, ""));
             o.put("state", sp.getString(PREF_LINK_STATE, "idle"));
             o.put("at", sp.getLong(PREF_LINK_AT, 0L));
             o.put("rssi", sp.getInt(PREF_LINK_RSSI, 0));
@@ -975,8 +1199,8 @@ public final class NearUnlockService extends Service {
         SharedPreferences sp = prefs();
         final boolean nearEnabled = sp.getBoolean(PREF_ENABLED, false);
         final boolean lockEnabled = sp.getBoolean(PREF_AUTO_LOCK, false);
-        if (!nearEnabled && !lockEnabled) {
-            // 两个开关都关：彻底停后台，绝不自动重新运行
+        if (!nearEnabled && !lockEnabled && !autoWindowOn(sp)) {
+            // 三个开关都关：彻底停后台，绝不自动重新运行
             loopIntervalSec = 0;
             shutdown();
             BleBackgroundScan.stop(this);
@@ -989,7 +1213,8 @@ public final class NearUnlockService extends Service {
         try {
             if (!BlePermissions.hasAll(this) || !BlePermissions.adapterEnabled(this)) {
                 saveState(now, 0, -1, "权限或蓝牙未就绪");
-                if (lockEnabled) maybeAutoLock(now, "权限或蓝牙未就绪");
+                // 同 linkTickInner：权限/蓝牙不可用只是「没有证据」，必须先过 90 秒离车判定
+                maybeAutoLockIfAway(now, "权限或蓝牙未就绪");
                 return;
             }
             DigitalKeyMaterial m = null;
@@ -1039,6 +1264,8 @@ public final class NearUnlockService extends Service {
                 SxLog.i(TAG, "本轮扫描未发现车辆广播");
                 // 人离开车辆：清掉「近处手动上锁」标记，下次靠近按正常流程判定
                 sp.edit().putInt(PREF_LOCK_SEEN, -1).putLong(PREF_MANUAL_LOCK, 0L).apply();
+                trackedLockState = -1;
+                armUnlock();   // 看不到车＝已离开，下次出现才算「重新接近」
                 saveState(now, 0, -1, "附近未发现车辆（" + sec + " 秒后扫描重连）");
                 maybeAutoLock(now, "蓝牙断开/超出范围");
                 return;
@@ -1053,6 +1280,8 @@ public final class NearUnlockService extends Service {
                 if (engine.isConnected()) engine.release();
                 // 判定为「不在车边」：清掉近处手动上锁标记
                 sp.edit().putInt(PREF_LOCK_SEEN, -1).putLong(PREF_MANUAL_LOCK, 0L).apply();
+                trackedLockState = -1;
+                armUnlock();   // 走出解锁距离＝允许下次靠近时解锁
                 saveState(now, hit.rssi, dist, "距离较远，未解锁（" + BleScanner.describe(dist) + " · RSSI " + hit.rssi + "）");
                 maybeAutoLock(now, "距离较远");
                 return;
@@ -1075,17 +1304,26 @@ public final class NearUnlockService extends Service {
                 return;
             }
             if (alreadyUnlockedNearby(now, hit.rssi, dist)) return;
+            // 只有「重新接近」才解锁：人一直待在车边（含车内手动锁车静默期到期）不算到达事件
+            if (!unlockArmed) {
+                saveState(now, hit.rssi, dist, "已在近处（" + BleScanner.describe(dist) + "），需重新离开再接近才解锁");
+                return;
+            }
             engine.setTargetMac(hit.address);
             engine.updateRssi(hit.rssi);
             boolean ok = engine.execute(m, BleEngine.Command.UNLOCK);
             int rssi = engine.lastRssi();
             double d = engine.lastDistance() >= 0 ? engine.lastDistance() : dist;
+            // 一次尝试即消耗掉这次「到达」事件：失败也不再每轮重试，等真正走远再靠近
+            disarmUnlock();
             if (ok) {
                 sp.edit().putLong(PREF_LAST_UNLOCK, now).putInt(PREF_UNLOCK_SKIP, 0)
                         .putInt(PREF_LOCK_STATE, 0).putLong(PREF_LOCK_STATE_AT, now)
-                        .putLong(PREF_MANUAL_LOCK, 0L).putInt(PREF_LOCK_SEEN, 0).apply();
+                        .putLong(PREF_MANUAL_LOCK, 0L).putInt(PREF_LOCK_SEEN, 0)
+                        .putLong(PREF_LOCK_CONFIRMED, 0L).apply();
                 saveState(now, rssi, d, "已自动解锁");
                 SxLog.i(TAG, "近车自动解锁成功 rssi=" + rssi + " " + BleScanner.describe(d));
+                syncWidgetUnlocked(now);
             } else {
                 String err = engine.lastTimeout() ? "自动解锁超时已阻断，" + sec + " 秒后重试"
                         : "自动解锁失败：车辆未确认，" + sec + " 秒后重试";
@@ -1099,30 +1337,99 @@ public final class NearUnlockService extends Service {
     }
 
     /**
-     * 蓝牙断开 / 离车后自动上锁：先经云端读车况，确认「熄火 + 未落锁」才网络下发 LockDoor。
-     * 10 分钟冷却，避免云端异常时反复下发指令。
+     * 蓝牙断开 / 离车后自动上锁：先经云端读车况，确认「熄火 + 未落锁」才网络下发 LockDoor，
+     * 有窗开则先补一条关闭车窗。
+     *
+     * 这里只做「要不要跑」的节流判定，真正的判定与下发交给 {@link #runAutoLock} 在独立线程执行：
+     * 一条关窗 + 上锁最长各 25 秒，同步跑会把同一线程上 2 秒一轮的 RSSI 轮询整段卡住，
+     * 人此时走回来要等上锁流程跑完才可能解锁。
      */
     private void maybeAutoLock(long now, String reason) {
         SharedPreferences sp = prefs();
-        if (!sp.getBoolean(PREF_AUTO_LOCK, false)) return;
-        if (now - sp.getLong(PREF_LAST_AUTO_LOCK, 0L) < AUTO_LOCK_COOLDOWN_MS) return;
+        final boolean lockOn = sp.getBoolean(PREF_AUTO_LOCK, false);
+        final boolean winOn = autoWindowOn(sp);
+        // 上锁与关窗各有独立开关：两个都关才有必要退出
+        if (!lockOn && !winOn) return;
+        if (autoLockRunning) return;
+        boolean lockDue = lockOn && now - sp.getLong(PREF_LAST_AUTO_LOCK, 0L) >= AUTO_LOCK_COOLDOWN_MS;
+        // 上锁冷却期内也不放过「窗还开着」：只要上一次车况说有大开的窗、且关窗冷却已过，
+        // 仍然跑一轮（只补关窗、不再下发锁车）。否则上锁成功后 10 分钟内被人开窗，窗就一直开着。
+        // 只开「自动关窗」时可上锁冷却不参与，靠这条独立放行。
+        boolean winPending = winOn && windowClosePending(sp, now);
+        // 只开自动关窗时没有「上锁周期」替我们刷新车况：上次快照说窗全关、之后有人把窗打开，
+        // 就再也不会被发现。这里加一条 15 分钟的慢轮询，纯关窗模式下也能自己发现新开的窗。
+        boolean winSlowPoll = winOn && !lockOn
+                && now - sp.getLong(PREF_CAR_SNAP_AT, 0L) >= WINDOW_ONLY_RECHECK_MS;
+        if (!lockDue && !winPending && !winSlowPoll) return;
         // 上一轮判定为「无需上锁/无法判定」后 2 分钟内不再请求云端车况，避免车远离后每轮轮询耗电
         if (now - sp.getLong(PREF_AUTO_LOCK_SKIP, 0L) < AUTO_LOCK_RECHECK_MS) return;
+        autoLockRunning = true;
+        final long at = now;
+        final String why = reason;
+        final boolean allowLock = lockDue;
+        com.suixing.carctrl.SxTask.run("carctrl-autolock", () -> {
+            try {
+                runAutoLock(at, why, allowLock);
+            } finally {
+                autoLockRunning = false;
+            }
+        });
+    }
+
+    /**
+     * 是否还有「该关而没关」的窗：读上一份车况快照（不联网），有大开的窗且关窗冷却已过即 true。
+     * 用于让补关窗在「上锁冷却 10 分钟」期间也能触发。
+     */
+    private boolean windowClosePending(SharedPreferences sp, long now) {
+        if (now - sp.getLong(PREF_LAST_AUTO_WINDOW, 0L) < AUTO_WINDOW_COOLDOWN_MS) return false;
+        try {
+            String s = sp.getString(PREF_CAR_SNAP, "");
+            // 还没有任何车况快照（只开了自动关窗、从未走过解锁/上锁流程）时先放行一次：
+            // 跑一轮把车况读回来，否则「没有快照 → 不触发 → 永远没有快照」
+            if (s.isEmpty()) return true;
+            JSONObject car = new JSONObject(s);
+            return com.suixing.carctrl.CarState.windowState(car) == com.suixing.carctrl.CarState.WINDOW_OPEN;
+        } catch (Throwable t) {
+            SxLog.quiet(TAG, t);
+            return false;
+        }
+    }
+
+    /** 自动上锁的实际流程（独立线程）：读车况 → 判定熄火 → 补关窗 → 下发锁车 → 复核并刷卡片。
+     *  @param allowLock 上锁冷却是否已过；false 时只补关窗，不再下发锁车 */
+    private void runAutoLock(long now, String reason, boolean allowLock) {
+        SharedPreferences sp = prefs();
         try {
             com.suixing.carctrl.ApiBridge api = new com.suixing.carctrl.ApiBridge(this, 8000);
-            JSONObject out = new JSONObject(api.dispatch("status", new JSONObject()));
-            JSONObject car = out.optJSONObject("carStatus");
+            // 上锁判定必须看新鲜车况，这里强制读一次；读到的结果同时进共用快照，
+            // 后面的 safe-gate（prefetchedCar）和桌面卡片都复用这一份，不再重复打车况接口
+            JSONObject car = carSnapshot(now, true, false);
             if (car == null || car.length() == 0) {
                 sp.edit().putLong(PREF_AUTO_LOCK_SKIP, now).apply();
                 saveAutoLockState(now, "车况获取失败，跳过自动上锁");
                 return;
             }
             int engState = com.suixing.carctrl.CarState.engineState(car);
-            boolean locked = isLocked(car);
-            // 顺手刷新锁状态缓存：已落锁则清零「跳过解锁」计数，下次靠近能立即解锁
-            sp.edit().putInt(PREF_LOCK_STATE, locked ? 1 : 0).putLong(PREF_LOCK_STATE_AT, now)
-                    .putInt(PREF_UNLOCK_SKIP, locked ? 0 : sp.getInt(PREF_UNLOCK_SKIP, 0)).apply();
-            SxLog.i(TAG, "autoLock 车况判定 engine=" + engState + " locked=" + locked
+            int lockState = com.suixing.carctrl.CarState.lockState(car);
+            boolean locked = lockState == com.suixing.carctrl.CarState.LOCK_LOCKED;
+            int winState = com.suixing.carctrl.CarState.windowState(car);
+            String winNames = com.suixing.carctrl.CarState.windowsOpenText(car);
+            // 车况确认四窗全关：清掉失败计数，并把关窗冷却起点归零。
+            // 否则上锁时关过一次窗，10 分钟内有人再把窗打开开关就不会动作——
+            // 冷却只该防同一组窗反复下发，不该拦住「新开的窗」。
+            if (winState == com.suixing.carctrl.CarState.WINDOW_CLOSED
+                    && (sp.getInt(PREF_AUTO_WINDOW_FAIL, 0) != 0
+                    || sp.getLong(PREF_LAST_AUTO_WINDOW, 0L) != 0L)) {
+                sp.edit().putInt(PREF_AUTO_WINDOW_FAIL, 0).putLong(PREF_LAST_AUTO_WINDOW, 0L).apply();
+            }
+            // 顺手刷新锁状态缓存（锁态未知时不写，免得把缓存里的真值覆盖成 -1）：
+            // 已落锁则清零「跳过解锁」计数，下次靠近能立即解锁
+            if (lockState >= 0) {
+                sp.edit().putInt(PREF_LOCK_STATE, lockState).putLong(PREF_LOCK_STATE_AT, now)
+                        .putInt(PREF_UNLOCK_SKIP, locked ? 0 : sp.getInt(PREF_UNLOCK_SKIP, 0)).apply();
+            }
+            SxLog.i(TAG, "autoLock 车况判定 engine=" + engState + " lockState=" + lockState
+                    + " windows=" + winState + (winNames.isEmpty() ? "" : ":" + winNames)
                     + " " + com.suixing.carctrl.CarState.brief(car));
             if (engState == com.suixing.carctrl.CarState.ENGINE_ON) {
                 sp.edit().putLong(PREF_AUTO_LOCK_SKIP, now).apply();
@@ -1135,40 +1442,198 @@ public final class NearUnlockService extends Service {
                 saveAutoLockState(now, "无法确认已熄火，跳过自动上锁");
                 return;
             }
-            if (locked) {
+            if (lockState == com.suixing.carctrl.CarState.LOCK_UNKNOWN) {
+                // 车门字段全缺（留缝/旧快照/字段改版）：锁态未知不能当成「未锁」去补发锁车，
+                // 但「窗没关」这件事已经确认过，关窗不锁门，照常补发（见下面的关窗块）
+                SxLog.i(TAG, "autoLock lockState 未知：不补发锁车，仅按车窗状态处理");
+            }
+            // 云端没刷新时的防抖放到关窗之后判（`staleSkip`）：车况旧只影响「要不要补发锁车」，
+            // 不影响「窗没关就关窗」——关窗是幂等的，重复下发无副作用
+            long confirmed = sp.getLong(PREF_LOCK_CONFIRMED, 0L);
+            long dataAt = com.suixing.carctrl.CarState.checkTimeMillis(car);
+            boolean clockComparable = dataAt > 0L && Math.abs(now - dataAt) <= STALE_SNAPSHOT_MAX_SKEW_MS;
+            boolean staleSkip = !locked && confirmed > 0L && now - confirmed < AUTO_LOCK_CONFIRM_HOLD_MS
+                    && clockComparable && dataAt < confirmed;
+            // 车窗：锁车只管锁门，不会顺带升窗——实测离车自动上锁后车窗照旧开着。
+            // 所以这里补一条云端关窗，且刻意排在锁门之前：车辆落锁后车身侧可能已进入防盗态而拒绝升窗，
+            // 先关窗再锁能避开这个窗口；关窗失败不阻断上锁，锁门优先级更高。
+            boolean winTried = false, winOk = true;
+            String winErr = "";
+            final boolean winOn = autoWindowOn(sp);
+            if (winOn && winState == com.suixing.carctrl.CarState.WINDOW_OPEN
+                    && now - sp.getLong(PREF_LAST_AUTO_WINDOW, 0L) >= AUTO_WINDOW_COOLDOWN_MS) {
+                winTried = true;
+                try {
+                    JSONObject wraw = new JSONObject(api.dispatch("control",
+                            new JSONObject().put("cmd", "CloseWindow").put("cloudOnly", true)));
+                    winOk = wraw.optBoolean("ok", false) && !wraw.optBoolean("timeout", false);
+                    if (!winOk) winErr = wraw.optString("msg", "车辆未响应");
+                } catch (Throwable wt) {
+                    winOk = false;
+                    winErr = String.valueOf(wt);
+                }
+                // 成功记长冷却；失败只把冷却起点往回拨，60 秒后还能再补，
+                // 连续失败到 3 次才转成 10 分钟长冷却——车端关不动时不至于每两分钟反复唤醒车机
+                if (winOk) {
+                    sp.edit().putLong(PREF_LAST_AUTO_WINDOW, now)
+                            .putInt(PREF_AUTO_WINDOW_FAIL, 0).apply();
+                    // 车端回报有延迟：本地先把共用快照里的四窗改成已关，
+                    // 免得下一轮拿旧帧又判「窗还开着」再下发一次
+                    JSONObject closed = com.suixing.carctrl.CarState.windowsClosedView(car);
+                    if (closed != null) {
+                        sp.edit().putString(PREF_CAR_SNAP, closed.toString()).apply();
+                        try {
+                            com.suixing.carctrl.WidgetLogic.syncFromApp(this, closed);
+                        } catch (Throwable wt) { SxLog.quiet(TAG, wt); }
+                    }
+                } else {
+                    int fails = sp.getInt(PREF_AUTO_WINDOW_FAIL, 0) + 1;
+                    long base = fails >= AUTO_WINDOW_MAX_RETRY ? now
+                            : now - AUTO_WINDOW_COOLDOWN_MS + AUTO_WINDOW_RETRY_MS;
+                    sp.edit().putLong(PREF_LAST_AUTO_WINDOW, base)
+                            .putInt(PREF_AUTO_WINDOW_FAIL, fails).apply();
+                }
+                SxLog.i(TAG, "auto close window " + (winOk ? "ok" : "failed")
+                        + " windows=" + winNames + (winOk ? "" : " " + winErr));
+            }
+            String winNote = winTried
+                    ? (winOk ? "，已关窗：" + winNames : "，关窗未确认：" + winErr) : "";
+
+            if (lockState == com.suixing.carctrl.CarState.LOCK_UNKNOWN) {
                 sp.edit().putLong(PREF_AUTO_LOCK_SKIP, now).apply();
-                saveAutoLockState(now, "车辆已落锁，无需处理");
+                saveAutoLockState(now, winTried
+                        ? (winOk ? "锁态未返回，已按车窗状态补发关窗：" + winNames
+                                 : "锁态未返回，补关窗未确认：" + winErr)
+                        : "车况未返回车门锁状态，无法确认是否已锁，跳过自动上锁");
                 return;
             }
-            // skipIfLocked：下发最后关口再复核一次实时车况，已落锁直接跳过，杜绝重复下发
+            if (locked) {
+                if (winOk) sp.edit().putLong(PREF_AUTO_LOCK_SKIP, now).apply();
+                saveAutoLockState(now, winTried
+                        ? (winOk ? "车辆已落锁，车窗未关已补发关窗：" + winNames
+                                 : "车辆已落锁，补关窗未确认：" + winErr)
+                        : "车辆已落锁，无需处理");
+                return;
+            }
+            if (staleSkip) {
+                if (winOk) sp.edit().putLong(PREF_AUTO_LOCK_SKIP, now).apply();
+                saveAutoLockState(now, winTried
+                        ? (winOk ? "车况未刷新，已补发关窗：" + winNames : "车况未刷新，补关窗未确认：" + winErr)
+                        : "车况比上次上锁还旧，跳过重复上锁");
+                SxLog.i(TAG, "autoLock skip: stale snapshot dataAt=" + dataAt + " confirmed=" + confirmed);
+                return;
+            }
+            if (!allowLock) {
+                // 上锁冷却期内（10 分钟内刚锁过）：只补关窗，不再重复下发锁车。
+                // 只写「跳过时刻」的条件是这次没有上锁在等重试：上锁失败后 60 秒要重试，
+                // 这里若也写跳过，2 分钟的重检间隔会把那次重试一起挡掉
+                final boolean lockOn = sp.getBoolean(PREF_AUTO_LOCK, false);
+                if (winOk && !lockOn) sp.edit().putLong(PREF_AUTO_LOCK_SKIP, now).apply();
+                String head = lockOn ? "上锁冷却中" : "自动上锁未开启";
+                saveAutoLockState(now, winTried
+                        ? (winOk ? head + "，已补发关窗：" + winNames : head + "，补关窗未确认：" + winErr)
+                        : (lockOn ? "上锁冷却中，无需重复下发" : "自动上锁未开启，本次未发现需关的车窗"));
+                return;
+            }
+            // skipIfLocked：下发最后关口再复核锁态。只有判定用的快照足够新（≤20 秒）才交给它复用，
+            //              否则让它自己回读一次实时车况——同一份快照既当判据又当安全闸，等于没有复核。
             // cloudOnly：自动上锁的触发条件本身就是「蓝牙已断/已离车」，蓝牙通道必然发不出去，
             // 所以这条指令固定走云端，不受「控车通道」偏好影响
             JSONObject lockReq = new JSONObject().put("cmd", "LockDoor").put("skipIfLocked", true)
                     .put("cloudOnly", true);
+            long snapAt = sp.getLong(PREF_CAR_SNAP_AT, 0L);
+            if (snapAt > 0L && now - snapAt <= AUTO_LOCK_PREFETCH_FRESH_MS) {
+                lockReq.put("prefetchedCar", car.toString());
+            }
             JSONObject raw = new JSONObject(api.dispatch("control", lockReq));
+            boolean skipped = raw.optBoolean("skipped", false);
             boolean ok = raw.optBoolean("ok", false) && !raw.optBoolean("timeout", false);
             if (ok) {
-                // 成功：正常长冷却，10 分钟内不重复下发
+                // 成功：正常长冷却，10 分钟内不重复下发；同时记下「已确认上锁」时刻，
+                // 供上面那段旧快照防抖使用（skipped 也算已落锁，一并记）
                 sp.edit().putLong(PREF_LAST_AUTO_LOCK, now)
+                        .putLong(PREF_LOCK_CONFIRMED, now)
                         .putInt(PREF_LOCK_STATE, 1).putLong(PREF_LOCK_STATE_AT, now)
                         .putInt(PREF_UNLOCK_SKIP, 0).apply();
+                // 复核一次（带唤醒）把车况与桌面卡片一起刷到最新：卡片上「未锁」要立刻变「已锁」，
+                // 车道小程序/桌面卡片不该等下次前台拉车况才更新
+                JSONObject after = carSnapshot(now, true, true);
+                try {
+                    WidgetLogic.syncFromApp(this, after != null && isLocked(after) ? after : lockedView(car));
+                } catch (Throwable wt) { SxLog.quiet(TAG, wt); }
             } else {
                 // 失败：把冷却起点往回拨，60 秒后立刻可重试。
                 // 绝不沿用成功场景的长冷却——一次失败就锁死十分钟，等于这段时间彻底不锁。
                 sp.edit().putLong(PREF_LAST_AUTO_LOCK, now - AUTO_LOCK_COOLDOWN_MS + AUTO_LOCK_RETRY_MS).apply();
+                // 车况里确认过是「未落锁」却没发出去，说明上次上锁的豁免不再成立，清掉免打次数
+                sp.edit().putLong(PREF_LOCK_CONFIRMED, 0L).apply();
             }
-            saveAutoLockState(now, ok ? "熄火未落锁，已自动网络上锁"
-                    : ("自动上锁失败：" + raw.optString("msg", "车辆未响应")));
-            SxLog.i(TAG, "auto lock " + (ok ? "ok" : "failed") + " (" + reason + ")");
+            saveAutoLockState(now, skipped ? ("车辆本已落锁，跳过本次下发" + winNote)
+                    : (ok ? ("熄火未落锁，已自动网络上锁" + winNote)
+                    : ("自动上锁失败：" + raw.optString("msg", "车辆未响应"))));
+            SxLog.i(TAG, "auto lock " + (ok ? (skipped ? "skipped" : "ok") : "failed") + " (" + reason + ")");
         } catch (Throwable t) {
             saveAutoLockState(now, "自动上锁异常：" + t);
-            SxLog.w(TAG, "maybeAutoLock failed", t);
+            SxLog.w(TAG, "runAutoLock failed", t);
         }
     }
 
     /** 落锁判定：统一委托 CarState.locked（锁状态判定只保留一份实现）。 */
     private static boolean isLocked(JSONObject car) {
         return com.suixing.carctrl.CarState.locked(car);
+    }
+
+    /**
+     * 车况副本，四门按「已落锁」改写：上锁成功后云端若还没回报，桌面卡片也不该继续显示未锁。
+     * 只改锁相关字段，其余数据原样，避免卡片上的油量/胎压被抹成空。
+     */
+    private static JSONObject lockedView(JSONObject car) {
+        try {
+            JSONObject c = new JSONObject(car.toString());
+            c.put("driverDoorLock", 0).put("passengerDoorLock", 0)
+                    .put("leftRearDoorLock", 0).put("rightRearDoorLock", 0)
+                    .put("lockedStatus", "closed");
+            return c;
+        } catch (Throwable t) {
+            SxLog.quiet(TAG, t);
+            return car;
+        }
+    }
+
+    /**
+     * 车况副本，四门按「已解锁」改写：自动解锁成功后云端若还没回报，桌面卡片不该继续显示已锁。
+     * 与 {@link #lockedView} 对称，只改锁相关字段。
+     */
+    private static JSONObject unlockedView(JSONObject car) {
+        if (car == null) return null;
+        try {
+            JSONObject c = new JSONObject(car.toString());
+            c.put("driverDoorLock", 1).put("passengerDoorLock", 1)
+                    .put("leftRearDoorLock", 1).put("rightRearDoorLock", 1)
+                    .put("lockedStatus", "open");
+            return c;
+        } catch (Throwable t) {
+            SxLog.quiet(TAG, t);
+            return null;
+        }
+    }
+
+    /**
+     * 自动解锁成功后把桌面卡片同步成「已解锁」：解锁路径以前只写了锁态缓存，
+     * 卡片会一直停在「已锁」直到下次前台拉车况。用共用快照（TTL 内不联网）兜底改写四门。
+     */
+    private void syncWidgetUnlocked(long now) {
+        // 放到独立线程：没有缓存快照时这里会退回云端读一次车况（最长 8 秒），
+        // 不能让它挡住 2 秒一轮的 RSSI 轮询
+        com.suixing.carctrl.SxTask.run("carctrl-widget-unlock", () -> {
+            try {
+                JSONObject snap = carSnapshot(System.currentTimeMillis(), false, false);
+                JSONObject view = unlockedView(snap);
+                if (view != null) WidgetLogic.syncFromApp(this, view);
+            } catch (Throwable wt) {
+                SxLog.quiet(TAG, wt);
+            }
+        });
     }
 
     private static double num(JSONObject o, String... keys) {
@@ -1192,20 +1657,45 @@ public final class NearUnlockService extends Service {
         return "";
     }
 
+    /**
+     * 自动流程状态落盘。自动上锁开着就记到上锁状态位；
+     * 只开自动关窗时记到关窗自己的状态位，诊断里不会把关窗事件读成一次上锁。
+     */
     private void saveAutoLockState(long at, String msg) {
-        prefs().edit()
+        SharedPreferences sp = prefs();
+        if (!sp.getBoolean(PREF_AUTO_LOCK, false)) {
+            sp.edit()
+                    .putLong(PREF_AUTO_WINDOW_AT, at)
+                    .putString(PREF_AUTO_WINDOW_MSG, msg)
+                    .apply();
+            return;
+        }
+        sp.edit()
                 .putLong(PREF_AUTO_LOCK_AT, at)
                 .putString(PREF_AUTO_LOCK_MSG, msg)
                 .apply();
     }
 
+    /**
+     * 解锁侧状态落盘 + 通知。节流规则与 {@link #saveLinkState} 一致：
+     * 文案变了立即落盘，否则 RSSI 变化 ≥5 dBm 或满 30 秒才写一次，避免 2 秒一轮的重复写盘。
+     */
     private void saveState(long at, int rssi, double dist, String msg) {
-        prefs().edit()
-                .putLong(PREF_AT, at)
-                .putInt(PREF_RSSI, rssi)
-                .putFloat(PREF_DIST, (float) dist)
-                .putString(PREF_MSG, msg)
-                .apply();
+        long now = System.currentTimeMillis();
+        boolean msgChanged = !msg.equals(lastStateMsg);
+        boolean rssiMoved = rssi != 0 && Math.abs(rssi - lastStateRssi) >= 5;
+        boolean due = now - lastStateWriteAt >= 30_000L;
+        if (msgChanged || rssiMoved || due) {
+            lastStateWriteAt = now;
+            lastStateMsg = msg;
+            if (rssi != 0) lastStateRssi = rssi;
+            prefs().edit()
+                    .putLong(PREF_AT, at)
+                    .putInt(PREF_RSSI, rssi)
+                    .putFloat(PREF_DIST, (float) dist)
+                    .putString(PREF_MSG, msg)
+                    .apply();
+        }
         String distText = dist >= 0 ? String.format(Locale.CHINA, "%.0f", dist) + "米" : "距离未知";
         updateNotification("近车自动解锁 · " + distText, msg);
     }
@@ -1215,8 +1705,9 @@ public final class NearUnlockService extends Service {
         loopIntervalSec = 0;
         shutdown();
         BleBackgroundScan.stop(this);
-        // 开关还开着：排一次守护闹钟，力求被系统回收后自己回来；两个都关才真正撤掉所有后台
-        boolean stillOn = prefs().getBoolean(PREF_ENABLED, false) || prefs().getBoolean(PREF_AUTO_LOCK, false);
+        // 开关还开着：排一次守护闹钟，力求被系统回收后自己回来；三个都关才真正撤掉所有后台
+        boolean stillOn = prefs().getBoolean(PREF_ENABLED, false)
+                || prefs().getBoolean(PREF_AUTO_LOCK, false) || autoWindowOn(prefs());
         if (stillOn && !stopRequested) scheduleGuard(this);
         else cancelAlarms(this);
         try {

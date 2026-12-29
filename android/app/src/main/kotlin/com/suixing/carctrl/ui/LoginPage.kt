@@ -115,10 +115,10 @@ fun LoginPage(onClose: () -> Unit, onLoggedIn: () -> Unit) {
                 Modifier.size(54.dp).clip(RoundedCornerShape(SxTokens.radiusInner))
                     .background(SxTokens.brand.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center
-            ) { Text("行", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = SxTokens.brand) }
+            ) { Text("驭", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = SxTokens.brand) }
 
             Spacer(Modifier.height(16.dp))
-            Text("登录随行", fontSize = 27.sp, fontWeight = FontWeight.SemiBold,
+            Text("登录星驭", fontSize = 27.sp, fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(7.dp))
             Text(

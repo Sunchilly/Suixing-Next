@@ -1,105 +1,150 @@
-# 随行 LOGO：品牌蓝渐变圆角底 + 白色侧视车形 + 三条速度线
-# 产出：mipmap-*/ic_launcher.png（旧系统/常规桌面）、mipmap-*/ic_launcher_fg.png（自适应图标前景）
-# 用法：pwsh -File tools\make_icon.ps1
+# 星驭图标：深海军蓝底 + 冷青双箭头
+# 产出：mipmap-*/ic_launcher.png、ic_launcher_bg.png、ic_launcher_fg.png
+# 自适应图标主资源为 drawable/ic_launcher_*.xml；本脚本只补 legacy PNG。
+param(
+    [int]$MasterSize = 512,
+    [string]$MasterPath = ""
+)
+
 Add-Type -AssemblyName System.Drawing.Common
 Add-Type -AssemblyName System.Drawing
 
 $root = Split-Path -Parent $PSScriptRoot
 $res = Join-Path $root 'android\app\src\main\res'
-$research = Join-Path $root 'research'
-if (-not (Test-Path $research)) { New-Item -ItemType Directory -Path $research | Out-Null }
 
-# 在 512×512 坐标系里画车（白色）+ 速度线，可选是否铺底
-function Draw-Car([System.Drawing.Graphics]$g, [double]$k, [double]$ox, [double]$oy) {
-    $w = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
-    $blue = New-Object System.Drawing.SolidBrush([System.Drawing.ColorTranslator]::FromHtml('#1268E0'))
-    function P([double]$x, [double]$y) { New-Object System.Drawing.PointF([float]($ox + $x * $k), [float]($oy + $y * $k)) }
+function New-RoundedRectPath([double]$x, [double]$y, [double]$w, [double]$h, [double]$r) {
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d = $r * 2
+    $path.AddArc($x, $y, $d, $d, 180, 90)
+    $path.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $path.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+    $path.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $path.CloseFigure()
+    return $path
+}
 
-    $car = New-Object System.Drawing.Drawing2D.GraphicsPath
-    [System.Drawing.PointF[]]$carPts = @((P 126 330), (P 142 286), (P 198 272), (P 236 208), (P 330 204), (P 376 270), (P 424 286), (P 436 330))
-    $car.AddPolygon($carPts)
-    $g.FillPath($w, $car)
+function Add-Chevron([System.Drawing.Graphics]$g, [double[]]$points, [double]$width, [System.Drawing.Color]$c1, [System.Drawing.Color]$c2, [double]$glowAlpha) {
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $path.AddLine($points[0], $points[1], $points[2], $points[3])
+    $path.AddLine($points[2], $points[3], $points[4], $points[5])
 
-    $win1 = New-Object System.Drawing.Drawing2D.GraphicsPath
-    [System.Drawing.PointF[]]$w1 = @((P 214 264), (P 244 220), (P 286 218), (P 286 264))
-    $win1.AddPolygon($w1)
-    $win2 = New-Object System.Drawing.Drawing2D.GraphicsPath
-    [System.Drawing.PointF[]]$w2 = @((P 298 218), (P 322 217), (P 360 264), (P 298 264))
-    $win2.AddPolygon($w2)
-    $g.FillPath($blue, $win1)
-    $g.FillPath($blue, $win2)
-
-    foreach ($cx in @(196, 372)) {
-        $g.FillEllipse($w, [float]($ox + ($cx - 46) * $k), [float]($oy + (330 - 46) * $k), [float](92 * $k), [float](92 * $k))
-        $g.FillEllipse($blue, [float]($ox + ($cx - 18) * $k), [float]($oy + (330 - 18) * $k), [float](36 * $k), [float](36 * $k))
+    if ($glowAlpha -gt 0) {
+        foreach ($extra in @(10.0, 5.0)) {
+            $glowColor = [System.Drawing.Color]::FromArgb([int]($glowAlpha * ($extra -eq 10 ? 0.45 : 0.75)), $c2.R, $c2.G, $c2.B)
+            $glowPen = New-Object System.Drawing.Pen($glowColor, [float]($width + $extra))
+            $glowPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+            $glowPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+            $glowPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
+            $g.DrawPath($glowPen, $path)
+            $glowPen.Dispose()
+        }
     }
 
-    $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, [float](18 * $k))
+    $rect = New-Object System.Drawing.RectangleF([float]($points[0] - 8), [float]($points[1] - 8), [float]($points[2] - $points[0] + 24), [float]($points[5] - $points[1] + 16))
+    $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $c1, $c2, 55.0)
+    $pen = New-Object System.Drawing.Pen($brush, [float]$width)
     $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
     $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $g.DrawLine($pen, (P 64 214), (P 110 214))
-    $g.DrawLine($pen, (P 48 262), (P 110 262))
-    $g.DrawLine($pen, (P 64 310), (P 110 310))
+    $pen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
+    $g.DrawPath($pen, $path)
+    $pen.Dispose()
+    $brush.Dispose()
+    $path.Dispose()
 }
 
-# 完整图标（含圆角蓝底），方形 bitmaps
-function New-FullIcon([int]$size) {
+function Draw-IconContent([System.Drawing.Graphics]$g, [bool]$rounded, [bool]$background) {
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+
+    if ($background) {
+        $bgRect = New-Object System.Drawing.Rectangle(0, 0, 108, 108)
+        $bgBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            $bgRect,
+            [System.Drawing.ColorTranslator]::FromHtml('#0B1422'),
+            [System.Drawing.ColorTranslator]::FromHtml('#050912'),
+            52.0
+        )
+        if ($rounded) {
+            $clip = New-RoundedRectPath 0 0 108 108 24
+            $g.SetClip($clip)
+            $g.FillPath($bgBrush, $clip)
+            $clip.Dispose()
+        } else {
+            $g.FillRectangle($bgBrush, $bgRect)
+        }
+        $bgBrush.Dispose()
+
+        $glowPath = New-Object System.Drawing.Drawing2D.GraphicsPath
+        $glowPath.AddEllipse(15, 10, 78, 78)
+        $glowBrush = New-Object System.Drawing.Drawing2D.PathGradientBrush($glowPath)
+        $glowBrush.CenterColor = [System.Drawing.Color]::FromArgb(38, 110, 242, 200)
+        $glowBrush.SurroundColors = @([System.Drawing.Color]::FromArgb(0, 110, 242, 200))
+        $g.FillPath($glowBrush, $glowPath)
+        $glowBrush.Dispose()
+        $glowPath.Dispose()
+
+        $sheenBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+            (New-Object System.Drawing.Rectangle(0, 0, 108, 58)),
+            [System.Drawing.Color]::FromArgb(13, 255, 255, 255),
+            [System.Drawing.Color]::FromArgb(0, 255, 255, 255),
+            90.0
+        )
+        $g.FillRectangle($sheenBrush, 0, 0, 108, 58)
+        $sheenBrush.Dispose()
+    }
+
+    Add-Chevron $g @(36,42,48,54,36,66) 10.5 `
+        ([System.Drawing.ColorTranslator]::FromHtml('#7898AA')) `
+        ([System.Drawing.ColorTranslator]::FromHtml('#426478')) 8
+
+    Add-Chevron $g @(54,36,72,54,54,72) 12.5 `
+        ([System.Drawing.ColorTranslator]::FromHtml('#A9FFE9')) `
+        ([System.Drawing.ColorTranslator]::FromHtml('#35D8B1')) 12
+
+    $g.ResetClip()
+}
+
+function New-IconBitmap([int]$size, [bool]$rounded, [bool]$background) {
     $bmp = New-Object System.Drawing.Bitmap($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.ScaleTransform($size / 108.0, $size / 108.0)
     $g.Clear([System.Drawing.Color]::Transparent)
-    $r = 120 * $size / 512.0
-    $d = $r * 2
-    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $p.AddArc(0, 0, $d, $d, 180, 90)
-    $p.AddArc($size - $d, 0, $d, $d, 270, 90)
-    $p.AddArc($size - $d, $size - $d, $d, $d, 0, 90)
-    $p.AddArc(0, $size - $d, $d, $d, 90, 90)
-    $p.CloseFigure()
-    $c1 = [System.Drawing.ColorTranslator]::FromHtml('#0A5AD6')
-    $c2 = [System.Drawing.ColorTranslator]::FromHtml('#3FA9FF')
-    $g.FillPath((New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Rectangle(0, 0, $size, $size)), $c1, $c2, 55)), $p)
-    $k = ($size / 512.0) * 1.10
-    # 车形在 512 坐标系里的视觉中心约 (281, 267)，按这个居中，车头车尾都不贴边
-    $ox = $size / 2.0 - 281 * $k
-    $oy = $size / 2.0 - 267 * $k
-    Draw-Car $g $k $ox $oy
+    Draw-IconContent $g $rounded $background
     $g.Dispose()
     return $bmp
 }
 
-# 自适应前景（透明底，内容收在中心 66%，避免被系统裁圆角削掉）
-function New-ForeGround([int]$size) {
-    $bmp = New-Object System.Drawing.Bitmap($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $g.Clear([System.Drawing.Color]::Transparent)
-    $k = ($size / 512.0) * 0.74
-    $ox = ($size - 512 * $k) / 2.0
-    $oy = $ox
-    Draw-Car $g $k $ox $oy
-    $g.Dispose()
-    return $bmp
+$densities = [ordered]@{
+    'mdpi'    = 48
+    'hdpi'    = 72
+    'xhdpi'   = 96
+    'xxhdpi'  = 144
+    'xxxhdpi' = 192
 }
 
-# 预览母版
-$m = New-FullIcon 512
-$m.Save((Join-Path $research 'icon_master.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-$m.Dispose()
+foreach ($density in $densities.Keys) {
+    $dir = Join-Path $res ("mipmap-" + $density)
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
 
-$dens = [ordered]@{ 'mdpi' = 48; 'hdpi' = 72; 'xhdpi' = 96; 'xxhdpi' = 144; 'xxxhdpi' = 192 }
-foreach ($k in $dens.Keys) {
-    $dir = Join-Path $res ("mipmap-" + $k)
-    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
-    $b = New-FullIcon $dens[$k]
-    $b.Save((Join-Path $dir 'ic_launcher.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-    $b.Dispose()
-    # 108dp 画布对应的像素尺寸
-    $fgSize = [int]($dens[$k] * 108 / 48)
-    $fg = New-ForeGround $fgSize
+    $full = New-IconBitmap $densities[$density] $true $true
+    $full.Save((Join-Path $dir 'ic_launcher.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+    $full.Dispose()
+
+    $bg = New-IconBitmap $densities[$density] $false $true
+    $bg.Save((Join-Path $dir 'ic_launcher_bg.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+    $bg.Dispose()
+
+    $fgSize = [int]($densities[$density] * 108 / 48)
+    $fg = New-IconBitmap $fgSize $false $false
     $fg.Save((Join-Path $dir 'ic_launcher_fg.png'), [System.Drawing.Imaging.ImageFormat]::Png)
     $fg.Dispose()
 }
 
-if (Test-Path (Join-Path $res 'drawable\ic_stat_sx.png')) { Remove-Item (Join-Path $res 'drawable\ic_stat_sx.png') -Force }
-"LOGO 完成：$res"
+if ($MasterPath) {
+    $master = New-IconBitmap $MasterSize $true $true
+    $master.Save($MasterPath, [System.Drawing.Imaging.ImageFormat]::Png)
+    $master.Dispose()
+}
+
+"ICON_OK"

@@ -5,7 +5,7 @@
 #   pwsh -File tools\publish.ps1 -VerName 5.3.2 -SkipAssetCheck      # 首次发版、远端还没有该 tag 资产时
 #   pwsh -File tools\publish.ps1 -VerName 5.3.2 -CheckAssetOnly      # 只对远端资产与本地包做一致性校验
 #
-# 约定：dist\Suixing-UNI-V-<版本>.apk 必须是本次要发布的那个文件；
+# 约定：dist\星驭-<版本>.apk 必须是本次要发布的那个文件；
 #       清单里的三个数字全部由它现算，绝不手填。
 param(
     [Parameter(Mandatory = $true)][string]$VerName,
@@ -46,9 +46,9 @@ if (-not $Title) {
 $msg = if ($heading -like "v$VerName*") { $heading } else { "v${VerName}: $heading" }
 
 # ---------- 2. 交付包 ----------
-$apk = Join-Path $repo "dist\Suixing-UNI-V-$VerName.apk"
+$apk = Join-Path $repo "dist\星驭-$VerName.apk"
 if (-not (Test-Path $apk)) {
-    $alt = Get-ChildItem -Path (Join-Path $repo 'dist') -Filter "Suixing-UNI-V-v$VerName.apk" -ErrorAction SilentlyContinue |
+    $alt = Get-ChildItem -Path (Join-Path $repo 'dist') -Filter "星驭-v$VerName.apk" -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ($alt) { $apk = $alt.FullName }
 }
@@ -59,7 +59,7 @@ Write-Output "产物：$($apkItem.Name)  $($apkItem.Length) 字节  sha256=$apkS
 
 # ---------- 3. 校验同名 tag 资产（远端已有则必须与本地包一致） ----------
 function Get-TagAsset {
-    $url = "https://api.github.com/repos/Sunchilly/Suixing-Key/releases/tags/v$VerName"
+    $url = "https://api.github.com/repos/Sunchilly/Suixing-Next/releases/tags/v$VerName"
     try {
         $rel = Invoke-RestMethod -Uri $url -Headers @{ 'User-Agent' = 'Suixing-Publish' } -TimeoutSec 20
     } catch {

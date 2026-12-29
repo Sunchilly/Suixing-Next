@@ -55,7 +55,7 @@ object SxUpdater {
 
     private const val TAG = "sxupdate"
     private const val OWNER = "Sunchilly"
-    private const val REPO = "Suixing-Key"
+    private const val REPO = "Suixing-Next"
     private const val PREFS = "sx_update"
 
     /** 无需登录、可公开读取的清单地址，任一可用即可（国内网络对境外域名常被重置，故带多家加速镜像） */
@@ -282,7 +282,7 @@ object SxUpdater {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }
-            toast(ctx, "请允许「随行」安装应用，然后回来再点一次更新")
+            toast(ctx, "请允许「星驭」安装应用，然后回来再点一次更新")
             return
         }
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apk)

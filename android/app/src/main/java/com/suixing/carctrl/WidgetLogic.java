@@ -451,8 +451,13 @@ public final class WidgetLogic {
             if (engState != CarState.ENGINE_UNKNOWN) {
                 ed.putBoolean("mini_engine_on", engState == CarState.ENGINE_ON);
             }
-            // 锁态判定统一走 CarState：与车况页、近车自动上锁、安全闸保持同一真源
-            ed.putBoolean("mini_locked", CarState.locked(car));
+            // 锁态判定统一走 CarState：与车况页、近车自动上锁、安全闸保持同一真源。
+            // 三态：车门字段全缺（留缝、旧快照等）时锁态未知，不能当成「未锁」把卡片刷错，
+            // 沿用上一次的值等下一份车况再更新。
+            int lockState = CarState.lockState(car);
+            if (lockState != CarState.LOCK_UNKNOWN) {
+                ed.putBoolean("mini_locked", lockState == CarState.LOCK_LOCKED);
+            }
             ed.putString(K_UPDATED, new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date()));
         } catch (Exception e) { SxLog.w(TAG, "saveCarStatus", e); }
         ed.apply();

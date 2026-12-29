@@ -23,7 +23,7 @@ import java.net.URLEncoder;
 public final class Feedback {
     private static final String TAG = "Feedback";
     /** 仓库新建 Issue 页（预填标题与正文，仅通道 ② 使用）。 */
-    private static final String ISSUE_NEW = "https://github.com/Sunchilly/Suixing-Key/issues/new";
+    private static final String ISSUE_NEW = "https://github.com/Sunchilly/Suixing-Next/issues/new";
     private static final int MAX_TITLE = 80;
     private static final int MAX_BODY = 6000;
 
@@ -52,9 +52,9 @@ public final class Feedback {
     private static String repo() {
         try {
             String v = BuildConfig.FEEDBACK_REPO;
-            return v == null || v.trim().isEmpty() ? "Sunchilly/Suixing-Key" : v.trim();
+            return v == null || v.trim().isEmpty() ? "Sunchilly/Suixing-Next" : v.trim();
         } catch (Throwable t) {
-            return "Sunchilly/Suixing-Key";
+            return "Sunchilly/Suixing-Next";
         }
     }
 

@@ -1,15 +1,17 @@
 {
-  "versionCode": 326,
-  "versionName": "5.3.5",
-  "apkUrl": "https://github.com/Sunchilly/Suixing-Key/releases/download/v5.3.5/Suixing-UNI-V-5.3.5.apk",
-  "sizeBytes": 39313484,
-  "sha256": "e36657a45f92e025fa91ef3ee1928f937b50d9ecb1f8f0006dff2f597128e2aa",
-  "pageUrl": "https://github.com/Sunchilly/Suixing-Key/releases",
-  "publishedAt": "2026-12-28",
+  "versionCode": 356,
+  "versionName": "1.0.0",
+  "apkUrl": "https://github.com/Sunchilly/Suixing-Next/releases/download/v1.0.0/%E6%98%9F%E9%A9%AD-1.0.0.apk",
+  "sizeBytes": 40199445,
+  "sha256": "5e27fba7d966e4548064c3b6a73b391bf5c1ecd4f08cb980072de0e40a85c274",
+  "pageUrl": "https://github.com/Sunchilly/Suixing-Next/releases",
+  "publishedAt": "2026-12-29",
   "notes": [
-    "车况页车模左上角不再显示车型名，改为显示你自己给车起的昵称，和「燃油」并排、字号一致；桌面卡片与该处显示同一份昵称",
-    "车型名称按官方车型清单重新核对：逸动 PLUS、逸达、UNI-T、CS75 PLUS 冠军版、CS75 PLUS 智慧冠军版、第三代 CS55 PLUS、UNI-V 插混、CS…",
-    "车型识别仍按车辆档案判定，只是备选名称更准确，误判为别的车系的概率随之下降",
-    "车模与车漆、3D 视图、控车通道均与上一版一致，未做任何替换"
+    "应用正式更名为「星驭」，启用深海军蓝底、冷青双箭头的全新启动图标，并补齐自适应图标与单色主题图标。",
+    "主页右上角新增手动刷新按钮；登录成功后会自动强制刷新一次车况，避免进入主页后仍显示旧快照。",
+    "轨迹页移除日期分段筛选，近 7 天里程柱图支持单击选择、再次单击取消，也支持横向拖动选择连续日期；未选择日期时汇总近 7 天。",
+    "燃油车轨迹不再显示电耗；里程看板移除百分比，只保留里程、能耗与行程信息。",
+    "车辆位置改为轨迹同步时优先请求独立位置接口，并合并车况缓存与最近行程终点；导航弹窗改为不透明深色卡片，避免底层页面穿透。",
+    "车况页统一速览图标尺寸与视觉重心；车辆昵称、续航数字和单位字号重新调整，能源类型紧贴昵称，车模与背景光带位置保持不变。"
   ]
 }

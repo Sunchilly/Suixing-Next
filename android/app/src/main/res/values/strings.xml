@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">随行</string>
+    <string name="app_name">星驭</string>
     <!-- 备注说明 / 免责声明：分享安装包时随包附带的说明文本 -->
     <string name="disclaimer">仅供个人学习与技术参考，非官方产品；请在下载后 24 小时内删除。</string>
     <string name="widget_label">车况与车控 · 大卡</string>

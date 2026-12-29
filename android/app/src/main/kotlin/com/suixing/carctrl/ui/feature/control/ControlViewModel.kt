@@ -21,6 +21,7 @@ data class ControlUiState(
     val bleText: String = "未开通",
     val autoUnlock: Boolean = false,
     val autoLock: Boolean = false,
+    val autoWindow: Boolean = false,
     val macBound: String = "",
 )
 
@@ -49,6 +50,7 @@ class ControlViewModel : ViewModel() {
                 bleText = text,
                 autoUnlock = st.optBoolean("autoNear", false),
                 autoLock = st.optBoolean("autoLock", false),
+                autoWindow = st.optBoolean("autoWindow", false),
                 macBound = mac,
             )
         }
@@ -74,6 +76,14 @@ class ControlViewModel : ViewModel() {
     suspend fun setAutoLock(ctx: Context, on: Boolean): Boolean {
         _state.update { it.copy(autoLock = on) }
         val r = CarApi.setAutoLock(ctx.applicationContext, on)
+        val st = CarApi.bleStatus(ctx.applicationContext)
+        _state.update { it.copy(autoWindow = st.optBoolean("autoWindow", on)) }
+        return r.optBoolean("ok", true)
+    }
+
+    suspend fun setAutoWindow(ctx: Context, on: Boolean): Boolean {
+        _state.update { it.copy(autoWindow = on) }
+        val r = CarApi.setAutoWindow(ctx.applicationContext, on)
         return r.optBoolean("ok", true)
     }
 }
