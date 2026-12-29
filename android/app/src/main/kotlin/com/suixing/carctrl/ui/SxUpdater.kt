@@ -105,7 +105,8 @@ object SxUpdater {
      * 不能让一份旧清单把新版本挡掉。
      */
     fun check(ctx: Context): Result {
-        if (!LINK_READY) return Result(false, null, "独立版本线：更新源未接入")
+        // 更新源未接入时按“无需更新”处理，避免“我的”页手动检查误报网络失败。
+        if (!LINK_READY) return Result(true, null, "")
         val got = java.util.concurrent.LinkedBlockingQueue<Info>()
         val errs = java.util.Collections.synchronizedList(ArrayList<String>())
         val done = java.util.concurrent.atomic.AtomicInteger(0)
@@ -272,8 +273,8 @@ object SxUpdater {
         }
     }
 
-    /** 拉起系统安装器；未授予「安装未知应用」时先跳到授权页 */
-    fun install(ctx: Context, apk: File) {
+    /** 拉起系统安装器；未授予「安装未知应用」时先跳到授权页。返回是否已拉起安装器。 */
+    fun install(ctx: Context, apk: File): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
             SxLog.i(TAG, "install need permission")
             runCatching {
@@ -283,7 +284,7 @@ object SxUpdater {
                 )
             }
             toast(ctx, "请允许「星驭」安装应用，然后回来再点一次更新")
-            return
+            return false
         }
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", apk)
         val i = Intent(Intent.ACTION_VIEW).apply {
@@ -292,6 +293,7 @@ object SxUpdater {
         }
         ctx.startActivity(i)
         SxLog.i(TAG, "install launch ${apk.absolutePath}")
+        return true
     }
 
     fun markChecked(ctx: Context, code: Int) {
@@ -431,9 +433,9 @@ fun SxUpdateDialog(
                             val apk = withContext(Dispatchers.IO) {
                                 SxUpdater.download(ctx, info) { p -> pct = p }
                             }
-                            SxUpdater.install(ctx, apk)
+                            val launched = SxUpdater.install(ctx, apk)
                             busy = false
-                            onInstalled()
+                            if (launched) onInstalled()
                         } catch (e: Exception) {
                             busy = false
                             failed = "下载失败：" + (e.message ?: e.javaClass.simpleName)

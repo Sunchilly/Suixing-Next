@@ -99,8 +99,14 @@ internal fun TraceContent() {
     } else {
         ui.snapshot?.avgFuel
     }
-    val vehicleLocation = remember(ui.snapshot, trips) {
-        resolveVehicleLocation(ui.snapshot, trips.firstOrNull())
+    val latestTrip = remember(trips) {
+        // 接口顺序不保证始终最新；时间字符串为 yyyy-MM-dd HH:mm:ss，可直接按字典序比较。
+        trips.maxByOrNull { trip ->
+            jstr(trip, "endTime").ifEmpty { jstr(trip, "startTime") }
+        }
+    }
+    val vehicleLocation = remember(ui.snapshot, latestTrip) {
+        resolveVehicleLocation(ui.snapshot, latestTrip)
             ?: VehicleLocation(
                 address = "暂无车辆位置",
                 timeText = "登录并同步车况后获取",

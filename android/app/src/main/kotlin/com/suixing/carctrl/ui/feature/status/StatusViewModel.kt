@@ -9,6 +9,7 @@ import com.suixing.carctrl.ui.CarModels
 import com.suixing.carctrl.ui.CarSnapshot
 import com.suixing.carctrl.ui.SxPrefs
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +34,7 @@ class StatusViewModel : ViewModel() {
     val state: StateFlow<StatusUiState> = _state.asStateFlow()
 
     private var loop: Job? = null
+    private var restartJob: Job? = null
     private var intervalMs = 60_000L
     private var lastRefreshTick = 0
 
@@ -68,8 +70,14 @@ class StatusViewModel : ViewModel() {
      * 保证不会和定时任务叠成两条链，也不会刚刷完立刻又自动刷一次。
      */
     fun refresh(ctx: Context) {
-        loop?.cancel()
-        start(ctx.applicationContext, intervalMs, true)
+        val app = ctx.applicationContext
+        restartJob?.cancel()
+        restartJob = viewModelScope.launch {
+            // cancel() 后旧 Job 在取消完成前仍可能是 active；必须等它退出，
+            // 否则 start() 会误判轮询仍在运行并直接返回，导致手动刷新后定时轮询停止。
+            loop?.cancelAndJoin()
+            start(app, intervalMs, true)
+        }
     }
 
     /** 登录成功后的外部刷新信号；页面因 key 重建时也只消费一次。 */

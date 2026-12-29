@@ -153,7 +153,7 @@ object CarApi {
 }
 
 /**
- * 车型映射：车型映射表 `CarModels.all`，与 `web/3D` 目录的 .glb 车型模型对应（含无可视模型的欧尚 A800）。
+ * 车型映射：车型映射表 `CarModels.all`，车型编码与 `assets/status/<code>.webp` 静态车图对应。
  *
  * [aliases] 只用于「云端车系名」的写法比对（大写、去空格后做完整包含，取最长命中），
  * 不参与 VIN 扫描；[notice] 是公告型号（VIN 第 4–8 位常见写法），只填有把握的。

@@ -10,6 +10,7 @@ import com.suixing.carctrl.ui.jnum
 import com.suixing.carctrl.ui.jstr
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -37,11 +38,20 @@ class TraceViewModel : ViewModel() {
         reload(ctx)
     }
 
+    private suspend fun <T> safeCall(block: suspend () -> T): T? =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+
     fun reload(ctx: Context) {
         val app = ctx.applicationContext
         viewModelScope.launch {
             _state.value = _state.value.copy(loading = true, err = "", points = emptyList())
-            val next = withTimeoutOrNull(20_000L) {
+            val trajectory = withTimeoutOrNull(20_000L) {
                 val r = CarApi.trajectory(app, "")
 
                 val pts = mutableListOf<Pair<Double, Double>>()
@@ -62,38 +72,40 @@ class TraceViewModel : ViewModel() {
                 val requestError = jstr(r, "msg", "error")
                 val trajectoryFailed = r.optBoolean("ok", true) == false ||
                     (rows.isEmpty() && pts.isEmpty() && requestError.contains("车辆信息同步中"))
-                val err = if (rows.isEmpty() && pts.isEmpty()) {
-                    requestError.ifEmpty { "暂无轨迹记录" }
-                } else ""
-
-                var snapshot: CarSnapshot? = null
-                if (!trajectoryFailed) {
-                    snapshot = runCatching { CarData.load(app) }.getOrNull()
-                    // 独立位置接口优先：车况接口可能只带缓存坐标，轨迹页需要最新停车位置。
-                    val locationResponse = runCatching { CarApi.carLocation(app) }.getOrNull()
-                    val locationSnapshot = locationResponse?.let { CarData.locationFrom(it) }
-                    if (locationSnapshot != null) {
-                        snapshot = snapshot?.copy(
-                            lat = locationSnapshot.lat ?: snapshot.lat,
-                            lng = locationSnapshot.lng ?: snapshot.lng,
-                            address = locationSnapshot.address.ifBlank { snapshot.address },
-                            updatedAt = snapshot.updatedAt.ifBlank { locationSnapshot.updatedAt }
-                        ) ?: locationSnapshot
-                    }
+                val err = when {
+                    trajectoryFailed -> requestError.ifEmpty { "车辆信息同步中，请稍后" }
+                    rows.isEmpty() && pts.isEmpty() -> requestError.ifEmpty { "暂无轨迹记录" }
+                    else -> ""
                 }
 
                 TraceUiState(
                     all = rows,
                     points = pts,
-                    snapshot = snapshot,
                     loading = false,
-                    err = if (trajectoryFailed) requestError.ifEmpty { "车辆信息同步中，请稍后" } else err
+                    err = err
                 )
             } ?: TraceUiState(
                 loading = false,
                 err = "车辆信息同步超时，请稍后点击刷新"
             )
-            _state.value = next
+
+            // 轨迹列表失败或超时都不代表位置接口不可用；位置是独立请求，仍要尝试。
+            val snapshot = safeCall { CarData.load(app) }
+            // 独立位置接口优先：车况接口可能只带缓存坐标，轨迹页需要最新停车位置。
+            val locationSnapshot = safeCall { CarApi.carLocation(app) }
+                ?.let { CarData.locationFrom(it) }
+            val mergedSnapshot = if (locationSnapshot != null) {
+                snapshot?.copy(
+                    lat = locationSnapshot.lat ?: snapshot.lat,
+                    lng = locationSnapshot.lng ?: snapshot.lng,
+                    address = locationSnapshot.address.ifBlank { snapshot.address },
+                    updatedAt = snapshot.updatedAt.ifBlank { locationSnapshot.updatedAt }
+                ) ?: locationSnapshot
+            } else {
+                snapshot
+            }
+
+            _state.value = trajectory.copy(snapshot = mergedSnapshot)
         }
     }
 }

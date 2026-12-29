@@ -25,7 +25,6 @@ $libRename = @{
 }
 
 New-Dir $assets
-New-Dir (Join-Path $assets '3D')
 New-Dir $libs
 
 # 当前车况页与桌面小组件使用 status/*.webp 静态车图；旧 GLB 模型不再打包。
@@ -71,7 +70,8 @@ if (Test-Path $libSrc) {
 # 应用级凭证：CI 由 Secrets 传入；本地已有文件则保留不动
 $injected = $false
 if ($env:SX_APPKEYS_JSON) {
-    Set-Content -LiteralPath (Join-Path $assets 'appkeys.json') -Value $env:SX_APPKEYS_JSON -Encoding utf8 -NoNewline
+    $appkeysPath = Join-Path $assets 'appkeys.json'
+    [IO.File]::WriteAllText($appkeysPath, $env:SX_APPKEYS_JSON, (New-Object Text.UTF8Encoding($false)))
     $injected = $true
 }
 
