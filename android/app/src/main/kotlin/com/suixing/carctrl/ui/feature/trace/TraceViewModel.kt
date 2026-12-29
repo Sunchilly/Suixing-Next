@@ -98,6 +98,11 @@ class TraceViewModel : ViewModel() {
                 snapshot?.copy(
                     lat = locationSnapshot.lat ?: snapshot.lat,
                     lng = locationSnapshot.lng ?: snapshot.lng,
+                    coordSystem = if (locationSnapshot.lat != null && locationSnapshot.lng != null) {
+                        locationSnapshot.coordSystem
+                    } else {
+                        snapshot.coordSystem
+                    },
                     address = locationSnapshot.address.ifBlank { snapshot.address },
                     updatedAt = snapshot.updatedAt.ifBlank { locationSnapshot.updatedAt }
                 ) ?: locationSnapshot

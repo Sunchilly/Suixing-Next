@@ -8,10 +8,10 @@ import android.graphics.BitmapFactory;
 import java.io.InputStream;
 
 /**
- * 小组件里的车模图：直接复用 App 内车况页那套透明底 webp（assets/status/<车型>.webp），
+ * 小组件里的车辆图片图：直接复用 App 内车况页那套透明底 webp（assets/status/<车型>.webp），
  * 保证桌面看到的车和 App 里是同一台、同一涂装。
  *
- * 车型代号取自与界面同一个偏好文件，用户在我的页换车模后，下一次刷新卡片就跟着换。
+ * 车型代号取自与界面同一个偏好文件，用户在我的页换车辆图片后，下一次刷新卡片就跟着换。
  * 解码结果按代号缓存一张，避免每次刷新（15 分钟一跳）都重新解 PNG。
  */
 final class WidgetCar {
@@ -35,7 +35,7 @@ final class WidgetCar {
         return FALLBACK;
     }
 
-    /** 透明底车模；资源缺失时退回默认车型，再失败返回 null（卡片留白，不崩） */
+    /** 透明底车辆图片；资源缺失时退回默认车型，再失败返回 null（卡片留白，不崩） */
     static synchronized Bitmap bitmap(Context ctx) {
         String code = modelCode(ctx);
         if (code.equals(cachedCode) && cachedBmp != null) return cachedBmp;
@@ -48,7 +48,7 @@ final class WidgetCar {
         return b;
     }
 
-    /** 车模在卡片上最多 186dp 宽，这里按 420px 上限出图：既够清晰，又不会让 RemoteViews 跨进程传输超限 */
+    /** 车辆图片在卡片上最多 186dp 宽，这里按 420px 上限出图：既够清晰，又不会让 RemoteViews 跨进程传输超限 */
     private static final int MAX_W = 420;
 
     private static Bitmap decode(Context ctx, String code) {

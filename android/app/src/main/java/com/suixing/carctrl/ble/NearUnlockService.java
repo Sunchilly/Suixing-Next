@@ -352,7 +352,7 @@ public final class NearUnlockService extends Service {
             else title = "离车自动关窗运行中";
             String text;
             if (near) {
-                text = "熄火时：约 1~2 米自动解锁"
+                text = "熄火时：蓝牙信号达到 -65 dBm 并持续 3 秒自动解锁"
                         + (lock && win ? "，离开 90 秒未落锁自动上锁并关窗"
                         : lock ? "，离开 90 秒未落锁自动上锁（不关窗）"
                         : win ? "，离开 90 秒自动关窗（不上锁）" : "")
@@ -489,50 +489,8 @@ public final class NearUnlockService extends Service {
     private static final long LINK_ARM_MIN_AWAY_MS = 60_000L;
     /** 弱信号阈值：链路还挂着但信号低于它，视为「已不在车旁」——防 GATT 假死（没断、人已走）。 */
     private static final int LINK_WEAK_RSSI = -88;
-    /** WiFi 强信号（在家里/公司固定点）时不主动探测，省掉无意义的车机唤醒。 */
-    private static final int WIFI_HOME_RSSI = -70;
-    /** WiFi 信号弱于此值即认为「要出门了」，立刻恢复正常探测。 */
-    private static final int WIFI_LEAVE_RSSI = -77;
-    /** 暂停探测期间，若车就在旁边（车库等）仍维持链路，保证自动解锁可用。 */
-    private static final int WIFI_KEEP_LINK_RSSI = -80;
 
-    private boolean wifiHome = false;
-    private int wifiRssi = Integer.MIN_VALUE;
     private int lastLinkRssi = Integer.MIN_VALUE;
-
-    /**
-     * 采样 WiFi：连着一个信号不错的 WiFi 就暂停探测；信号变弱（准备出门）或断开 WiFi 立即恢复。
-     * 读不到 RSSI（无定位权限等）时不介入，避免误把所有场景都当成「在家」而失去自动解锁。
-     */
-    private void sampleWifi() {
-        try {
-            android.net.wifi.WifiManager wm =
-                    (android.net.wifi.WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            if (wm == null) { wifiHome = false; wifiRssi = Integer.MIN_VALUE; return; }
-            android.net.wifi.WifiInfo info = wm.getConnectionInfo();
-            if (info == null || info.getNetworkId() < 0) {
-                wifiHome = false;
-                wifiRssi = Integer.MIN_VALUE;
-                return;
-            }
-            int r = info.getRssi();
-            if (r == 0 || r <= -120) { // 读不到有效值：不介入
-                wifiHome = false;
-                wifiRssi = Integer.MIN_VALUE;
-                return;
-            }
-            wifiRssi = r;
-            // 迟滞：已判定在家要弱到 WIFI_LEAVE_RSSI 才解除；未判定在家要强到 WIFI_HOME_RSSI 才进入
-            if (wifiHome) {
-                if (r < WIFI_LEAVE_RSSI) wifiHome = false;
-            } else if (r >= WIFI_HOME_RSSI) {
-                wifiHome = true;
-            }
-        } catch (Throwable ignored) {
-            wifiHome = false;
-            wifiRssi = Integer.MIN_VALUE;
-        }
-    }
 
     /** 自适应轮询：越近越快（解锁灵敏），越远越慢（省电）；信号明显变强说明正在靠近，立即提速。 */
     private long pollIntervalFor(int rssi) {
@@ -578,6 +536,8 @@ public final class NearUnlockService extends Service {
     private int trackedLockState = -2;
     /** 「已解锁不再下发」计数节流：每 60 秒最多自增一次。 */
     private long lastSkipCountAt = 0L;
+    /** 同一轮靠近中强制刷新锁态的节流时间，避免每 2 秒打一次云端。 */
+    private long lastNearLockForceAt = 0L;
 
     /** 自续期循环：跑完一轮再决定下一轮的间隔，长效连接 2 秒一轮，探测失败按退避拉长。 */
     private void linkTick(long gen) {
@@ -617,7 +577,7 @@ public final class NearUnlockService extends Service {
             return 10_000L;
         }
         BleEngine engine = BleBridge.sharedEngine(this);
-        // 离车兜底：先判一次再让路。后面任何分支（让路、未解锁、WiFi 省电、权限停顿）提前 return，
+        // 离车兜底：先判一次再让路。后面任何分支（让路、未解锁、权限停顿）提前 return，
         // 都不会漏掉上锁判定——这是「链路假死也不至于永不落锁」的唯一保险。
         // 上锁或关窗任一开着都要跑离车兜底：只开「自动关窗」时同样靠它触发
         awayGate(now, engine, lockEnabled || windowEnabled);
@@ -630,46 +590,6 @@ public final class NearUnlockService extends Service {
         if (!userUnlocked()) {
             saveLinkState("paused", 0, "设备未解锁，暂不连接车辆");
             return 15_000L;
-        }
-
-        // WiFi 省电：在家里/公司连着一个信号不错的 WiFi 时不主动探测；
-        // 但若车就在身边（车库车位，RSSI 够强）则维持链路，自动解锁照常工作。
-        sampleWifi();
-        if (wifiHome) {
-            boolean keep = false;
-            if (engine.isLinked()) {
-                int r = engine.pingLink(1200);
-                keep = r != Integer.MIN_VALUE && r >= WIFI_KEEP_LINK_RSSI;
-                if (keep) {
-                    // 车就在身边（车库/车位）：这条省电分支也必须刷新在场时间戳与链路信号，
-                    // 否则离车兜底会拿不到「人还在车边」的证据，把车里坐着的人误判成已离车。
-                    lastLinkRssi = r;
-                    if (r >= LINK_WEAK_RSSI) noteSeen(now);
-                }
-                if (!keep) engine.release();
-            }
-            if (!keep) {
-                // 在家不再完全停摆：车停自家车位/院子时，人走到车边 WiFi 往往还很强，
-                // 旧逻辑会一直暂停探测，表现为「走近车辆始终不解锁」。这里先短扫一次，
-                // 只要车就在旁边且信号够强，就落回正常流程建链解锁。
-                List<String> learnedHome = BleScanner.knownMacs(this);
-                List<BleScanner.Hit> hitsHome = learnedHome.isEmpty()
-                        ? BleScanner.discoverVehicles(this, 6000L, s -> SxLog.i(TAG, s))
-                        : BleScanner.scanByMacs(this, learnedHome, 2500L, s -> SxLog.i(TAG, s));
-                BleScanner.Hit hitHome = BleScanner.pickVehicle(this, hitsHome);
-                // 还没绑定过地址（新装/清过数据）时，只要能扫到车机广播就落回正常流程去试连，
-                // 否则人在家、车在楼下这种最常见的情况永远走不到「发现地址」这一步。
-                int homeKeep = learnedHome.isEmpty() ? -95 : WIFI_KEEP_LINK_RSSI;
-                if (hitHome == null || hitHome.rssi < homeKeep) {
-                    // 车确实不在身边：只暂停探测，绝不能被离车兜底当成「已离车」去下发上锁
-                    noteSeen(now);
-                    lastLinkRssi = Integer.MIN_VALUE;
-                    saveLinkState("paused", 0, "已连 WiFi（" + wifiRssi
-                            + " dBm）且附近未发现车辆，暂停探测；WiFi 变弱、断开或靠近车辆即恢复");
-                    return 30_000L;
-                }
-                appendLinkEvent("WiFi 在连但发现车辆在旁（" + hitHome.rssi + " dBm），恢复正常探测");
-            }
         }
 
         // 1) 链路还在：读 RSSI 判距离（同时探活）
@@ -837,13 +757,20 @@ public final class NearUnlockService extends Service {
      * 优先用 {@link #LOCK_STATE_TTL_MS} 内的缓存，过期才走共用快照读云端。
      */
     private int lockStateNow(long now) {
+        return lockStateNow(now, false);
+    }
+
+    private int lockStateNow(long now, boolean force) {
         SharedPreferences sp = prefs();
         long at = sp.getLong(PREF_LOCK_STATE_AT, 0L);
         int cached = sp.getInt(PREF_LOCK_STATE, -1);
-        if (at > 0L && now - at < LOCK_STATE_TTL_MS) return cached;
-        JSONObject car = carSnapshot(now, false, false);
-        // 三态：车门字段全缺时保持 -1（未知），不能落成 0——落成 0 会让「已解锁不再下发」把自动解锁整段挡掉
-        int state = car == null ? -1 : com.suixing.carctrl.CarState.lockState(car);
+        if (!force && at > 0L && now - at < LOCK_STATE_TTL_MS) return cached;
+        JSONObject car = carSnapshot(now, force, false);
+        if (car == null) return -1;
+        // 三态：车门字段全缺时保持 -1（未知），不能凭空落成 0；但云端本轮缺字段时，
+        // 保留上一次已确认的解锁态，避免网络抖动后重复下发解锁。
+        int state = com.suixing.carctrl.CarState.lockState(car);
+        if (state < 0 && cached == 0) state = 0;
         SxLog.i(TAG, "锁状态查询 locked=" + state + " " + com.suixing.carctrl.CarState.brief(car));
         sp.edit().putInt(PREF_LOCK_STATE, state).putLong(PREF_LOCK_STATE_AT, now).apply();
         return state;
@@ -874,7 +801,7 @@ public final class NearUnlockService extends Service {
     /**
      * 离车兜底判定（多信号交叉，不只看 GATT 断开）：
      * 条件 = 上锁或关窗任一开着 + 当前未保持链路 + 距最后一次确认在场 ≥ {@link #LINK_AWAY_MS}。
-     * 这样即使 WiFi 省电分支、控车让路分支提前 return，或者 GATT 假死不断开，也一定会走到上锁/关窗判定。
+     * 这样即使控车让路分支提前 return，或者 GATT 假死不断开，也一定会走到上锁/关窗判定。
      *
      * @param lockEnabled 自动上锁是否开（关窗开关也开时传 true，让兜底照常触发）
      */
@@ -982,7 +909,13 @@ public final class NearUnlockService extends Service {
 
     /** 下发解锁前的最后一道闸：车已解锁且人就在解锁距离内 → true（本轮绝不下发）。 */
     private boolean alreadyUnlockedNearby(long now, int rssi, double dist) {
-        if (lockStateNow(now) != 0) return false;
+        return alreadyUnlockedNearby(now, rssi, dist, false);
+    }
+
+    private boolean alreadyUnlockedNearby(long now, int rssi, double dist, boolean forceRefresh) {
+        int state = lockStateNow(now, forceRefresh);
+        if (state < 0) state = prefs().getInt(PREF_LOCK_STATE, -1);
+        if (state != 0) return false;
         noteUnlockSkipped(now, rssi, dist);
         return true;
     }
@@ -1024,7 +957,9 @@ public final class NearUnlockService extends Service {
             saveState(now, rssi, dist, "车内已手动锁车 · " + BleScanner.describe(dist) + "，静默期内不自动解锁");
             return;
         }
-        if (alreadyUnlockedNearby(now, rssi, dist)) return;
+        boolean forceLockRefresh = now - lastNearLockForceAt >= 10_000L;
+        if (forceLockRefresh) lastNearLockForceAt = now;
+        if (alreadyUnlockedNearby(now, rssi, dist, forceLockRefresh)) return;
         // 只有「重新接近」才解锁：人一直待在车边（含车内手动锁车静默期到期）不算到达事件，
         // 否则静默期一过就会在车里被自动解锁
         if (!unlockArmed) {
@@ -1265,6 +1200,8 @@ public final class NearUnlockService extends Service {
                 // 人离开车辆：清掉「近处手动上锁」标记，下次靠近按正常流程判定
                 sp.edit().putInt(PREF_LOCK_SEEN, -1).putLong(PREF_MANUAL_LOCK, 0L).apply();
                 trackedLockState = -1;
+                nearSince = 0L;
+                lastNearLockForceAt = 0L;
                 armUnlock();   // 看不到车＝已离开，下次出现才算「重新接近」
                 saveState(now, 0, -1, "附近未发现车辆（" + sec + " 秒后扫描重连）");
                 maybeAutoLock(now, "蓝牙断开/超出范围");
@@ -1281,11 +1218,20 @@ public final class NearUnlockService extends Service {
                 // 判定为「不在车边」：清掉近处手动上锁标记
                 sp.edit().putInt(PREF_LOCK_SEEN, -1).putLong(PREF_MANUAL_LOCK, 0L).apply();
                 trackedLockState = -1;
+                nearSince = 0L;
+                lastNearLockForceAt = 0L;
                 armUnlock();   // 走出解锁距离＝允许下次靠近时解锁
                 saveState(now, hit.rssi, dist, "距离较远，未解锁（" + BleScanner.describe(dist) + " · RSSI " + hit.rssi + "）");
                 maybeAutoLock(now, "距离较远");
                 return;
             }
+            if (nearSince == 0L) {
+                nearSince = now;
+                saveState(now, hit.rssi, dist, "已接近（" + BleScanner.describe(dist)
+                        + " · RSSI " + hit.rssi + "），持续 " + (LINK_NEAR_HOLD_MS / 1000) + " 秒后解锁");
+                return;
+            }
+            if (now - nearSince < LINK_NEAR_HOLD_MS) return;
             long lastUnlock = sp.getLong(PREF_LAST_UNLOCK, 0L);
             long cooldown = sp.getInt(PREF_UNLOCK_SKIP, 0) >= 2 ? UNLOCK_SKIP_COOLDOWN_MS : UNLOCK_COOLDOWN_MS;
             if (now - lastUnlock < cooldown) {
@@ -1303,7 +1249,9 @@ public final class NearUnlockService extends Service {
                 saveState(now, hit.rssi, dist, "车内已手动锁车（" + BleScanner.describe(dist) + "），静默期内不自动解锁");
                 return;
             }
-            if (alreadyUnlockedNearby(now, hit.rssi, dist)) return;
+            boolean forceLockRefresh = now - lastNearLockForceAt >= 10_000L;
+            if (forceLockRefresh) lastNearLockForceAt = now;
+            if (alreadyUnlockedNearby(now, hit.rssi, dist, forceLockRefresh)) return;
             // 只有「重新接近」才解锁：人一直待在车边（含车内手动锁车静默期到期）不算到达事件
             if (!unlockArmed) {
                 saveState(now, hit.rssi, dist, "已在近处（" + BleScanner.describe(dist) + "），需重新离开再接近才解锁");
@@ -1312,6 +1260,7 @@ public final class NearUnlockService extends Service {
             engine.setTargetMac(hit.address);
             engine.updateRssi(hit.rssi);
             boolean ok = engine.execute(m, BleEngine.Command.UNLOCK);
+            nearSince = 0L;
             int rssi = engine.lastRssi();
             double d = engine.lastDistance() >= 0 ? engine.lastDistance() : dist;
             // 一次尝试即消耗掉这次「到达」事件：失败也不再每轮重试，等真正走远再靠近

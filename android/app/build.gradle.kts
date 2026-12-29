@@ -34,21 +34,12 @@ android {
     namespace = "com.suixing.carctrl"
     compileSdk = 37
     buildToolsVersion = "37.0.0"
-    ndkVersion = "27.3.13750724"
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.31.6"
-        }
-    }
-
     defaultConfig {
         applicationId = "com.suixing.carctrl"
         minSdk = 26
         targetSdk = 37
-        versionCode = 357
-        versionName = "1.0.0"
+        versionCode = 360
+        versionName = "1.0.1"
 
         // 调试期可注入的设备标识（32 位十六进制），用于与车厂 App 的标识做同源对照。
         // 留空则一律按本机 ANDROID_ID 现算。值放 local/signing/keystore.properties（不入库）
@@ -80,13 +71,6 @@ android {
 
         // 只发 arm64：钥匙原生库仅有 arm64 版本，混入其它 ABI 会装不上
         ndk { abiFilters += listOf("arm64-v8a") }
-
-        externalNativeBuild {
-            cmake {
-                abiFilters += listOf("arm64-v8a")
-                arguments += "-DANDROID_STL=c++_shared"
-            }
-        }
     }
 
     // assets 来自 web/ 与 local，原生 so 来自 local/native/libs

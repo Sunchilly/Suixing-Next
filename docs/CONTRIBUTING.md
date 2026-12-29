@@ -4,7 +4,7 @@
 
 - **界面**：Kotlin + Jetpack Compose，全部在 `android/app/src/main/kotlin/com/changan/carctrl/ui/`。新增页面加在 `ui/feature/*/` 下，公共组件与令牌集中在 `ui/SxTheme.kt`，不新建 Activity。
 - **设计令牌**：颜色、圆角、间距统一从 `SxTokens` 取，禁止在组件里写死色值，见 [设计规范.md](设计规范.md)。
-- **3D 渲染**：C++ 内核在 `android/app/src/main/cpp/`（`sx_gl.cpp` 绘制、`sx_gltf.cpp` 模型解析），Kotlin 侧只通过 `SxGlView` 下发状态，不直接碰 GL。
+- **车辆图片**：车况页与桌面小组件统一使用 `android/app/src/main/assets/status/*.webp`，不恢复已移除的 3D 渲染工程。
 - **数据层**：`ui/CarData.kt` 是车况字段的唯一聚合点，所有页面读同一个 `CarState`，不要在页面里各自解析 JSON。
 - **原生依赖**：最小 SDK、签名密钥、应用凭证、原生伴生库与钥匙许可文件放在 `local/`。`.gitignore` 默认忽略 `local/*`，仅白名单放行 `local/native/**` 的 5 个原生件（已入库）；签名密钥、凭证与 SDK 仍不入库不上传。
 - **调试脚本、截图与临时产物**：留在 `scratch/`、`research/` 或工作区之外，不入库。

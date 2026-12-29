@@ -1,4 +1,6 @@
 {
-  "long_lines": 24,
-  "kt_long_lines": 0
+  "long_lines": 22,
+  "kt_long_lines": 0,
+  "ui_hard_radius": 11,
+  "ui_hard_color": 31
 }

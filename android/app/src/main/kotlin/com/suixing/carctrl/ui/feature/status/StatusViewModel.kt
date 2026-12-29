@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 车况页状态：车况数据只从这里出，界面只读。
- * 界面自己只管「车漆选择 / 3D 视图句柄」这类纯显示态。
+ * 界面自己只管「车漆选择 / 静态车辆图片」这类纯显示态。
  */
 data class StatusUiState(
     val snap: CarSnapshot? = null,
@@ -89,11 +89,9 @@ class StatusViewModel : ViewModel() {
 
     private suspend fun load(ctx: Context, wake: Boolean = false) {
         val r = CarData.load(ctx, wake)
-        var m = _state.value.model ?: CarModels.selected(ctx)
-        // 车型按车辆档案自动定；档案信号变可靠时允许纠正一次，手动选过的不覆盖
-        if (r.vin.isNotEmpty() || r.confCode.isNotEmpty() || r.seriesName.isNotEmpty()) {
-            m = CarModels.autoPick(ctx, r.vin, r.confCode, r.seriesName)
-        }
+        // 车型按车辆档案自动定；档案信号变可靠时允许纠正一次，手动选过的不覆盖。
+        // 即使本轮没有车辆标识，也要走一次 autoPick，让用户在「我的」里手动切换后立即生效。
+        val m = CarModels.autoPick(ctx, r.vin, r.confCode, r.seriesName)
         if (!r.plate.isNullOrEmpty()) SxPrefs.setPlate(ctx, r.plate)
         val now = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
         _state.value = _state.value.copy(snap = r, loading = false, model = m, fetchedAt = now)

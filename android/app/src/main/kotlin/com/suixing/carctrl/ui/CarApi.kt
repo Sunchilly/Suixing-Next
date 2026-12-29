@@ -153,7 +153,7 @@ object CarApi {
 }
 
 /**
- * 车型映射：车型映射表 `CarModels.all`，车型编码与 `assets/status/<code>.webp` 静态车图对应。
+ * 车型映射：车型映射表 `CarModels.all`，[image] 对应 `assets/status/` 下的静态车图。
  *
  * [aliases] 只用于「云端车系名」的写法比对（大写、去空格后做完整包含，取最长命中），
  * 不参与 VIN 扫描；[notice] 是公告型号（VIN 第 4–8 位常见写法），只填有把握的。
@@ -161,7 +161,7 @@ object CarApi {
 data class CarModel(
     val key: String,
     val code: String,
-    val file: String?,
+    val image: String?,
     val name: String,
     val power: String,
     val aliases: List<String> = emptyList(),
@@ -186,16 +186,16 @@ object CarModels {
     // 车系名以长安官网 car_model_json.js 的 car_model_code 为准（C211-3=逸动PLUS、C589=逸达、
     // S202MCA=UNI-T、S203-3=第三代CS55PLUS、S311-3(2)=CS75PLUS智慧冠军版、CD569=UNI-K、C281=UNI-V高能版）
     val all = listOf(
-        CarModel("c211", "C211", "C211.glb", "逸动 PLUS", "fuel", listOf("逸动 PLUS", "逸动", "EADO PLUS", "EADO")),
-        CarModel("c281", "C281", "C281.glb", "UNI-V", "fuel", listOf("UNI-V", "UNIV"), listOf("SC7154")),
-        CarModel("c281_p", "C281 P", "C281_P.glb", "UNI-V 插混", "phev", listOf("UNI-V iDD", "UNI-V 智电", "UNIV iDD")),
-        CarModel("c589", "C589", "C589.glb", "逸达", "fuel", listOf("逸达", "第三代逸动", "YIDA")),
-        CarModel("cd569", "CD569", "CD569.glb", "UNI-K", "fuel", listOf("UNI-K", "UNIK")),
-        CarModel("s202", "S202", "S202.glb", "UNI-T", "fuel", listOf("UNI-T", "UNIT", "UNI-T 运动版")),
-        CarModel("s203", "S203", "S203.glb", "CS55 PLUS", "fuel", listOf("CS55 PLUS", "CS55PLUS", "第三代CS55PLUS")),
-        CarModel("s311", "S311", "S311.glb", "CS75 PLUS", "fuel", listOf("CS75 PLUS", "CS75PLUS", "CS75PLUS 冠军版")),
-        CarModel("s311_p", "S311 P", "S311_P.glb", "CS75 PLUS 插混", "phev", listOf("CS75 PLUS 插混", "CS75PLUS PHEV")),
-        CarModel("s311mca", "S311MCA", "S311MCA.glb", "CS75 PLUS 智慧冠军版", "fuel", listOf("CS75 PLUS 智慧冠军版", "CS75PLUS 冠军版")),
+        CarModel("c211", "C211", "C211.webp", "逸动 PLUS", "fuel", listOf("逸动 PLUS", "逸动", "EADO PLUS", "EADO")),
+        CarModel("c281", "C281", "C281.webp", "UNI-V", "fuel", listOf("UNI-V", "UNIV"), listOf("SC7154")),
+        CarModel("c281_p", "C281 P", "C281_P.webp", "UNI-V 插混", "phev", listOf("UNI-V iDD", "UNI-V 智电", "UNIV iDD", "C281_P")),
+        CarModel("c589", "C589", "C589.webp", "逸达", "fuel", listOf("逸达", "第三代逸动", "YIDA")),
+        CarModel("cd569", "CD569", "CD569.webp", "UNI-K", "fuel", listOf("UNI-K", "UNIK")),
+        CarModel("s202", "S202", "S202.webp", "UNI-T", "fuel", listOf("UNI-T", "UNIT", "UNI-T 运动版")),
+        CarModel("s203", "S203", "S203.webp", "CS55 PLUS", "fuel", listOf("CS55 PLUS", "CS55PLUS", "第三代CS55PLUS")),
+        CarModel("s311", "S311", "S311.webp", "CS75 PLUS", "fuel", listOf("CS75 PLUS", "CS75PLUS", "CS75PLUS 冠军版")),
+        CarModel("s311_p", "S311 P", "S311_P.webp", "CS75 PLUS 插混", "phev", listOf("CS75 PLUS 插混", "CS75PLUS PHEV", "S311_P")),
+        CarModel("s311mca", "S311MCA", "S311MCA.webp", "CS75 PLUS 智慧冠军版", "fuel", listOf("CS75 PLUS 智慧冠军版", "CS75PLUS 冠军版")),
         CarModel("v301", "V301", null, "欧尚 A800", "fuel", listOf("欧尚 A800", "A800"))
     )
 
@@ -215,10 +215,10 @@ object CarModels {
     fun guess(vin: String?, modelCode: String?, seriesName: String? = null): Pair<CarModel, Int> {
         val code = norm(modelCode)
         if (code.isNotEmpty()) {
-            val exact = all.firstOrNull { it.file != null && norm(it.code) == code }
+            val exact = all.firstOrNull { norm(it.code) == code }
                 ?: all.firstOrNull {
                     val c = norm(it.code)
-                    it.file != null && c.isNotEmpty() && code.length > c.length &&
+                    c.isNotEmpty() && code.length > c.length &&
                         (code.startsWith("${c}-") || code.startsWith("${c}_") || code.startsWith("${c}/"))
                 }
             if (exact != null) return exact to RANK_CODE
@@ -229,7 +229,6 @@ object CarModels {
             var best: CarModel? = null
             var bestLen = 0
             for (m in all) {
-                if (m.file == null) continue
                 for (alias in listOf(m.name) + m.aliases) {
                     val k = norm(alias)
                     if (k.length <= bestLen) continue
@@ -245,7 +244,6 @@ object CarModels {
         val v = norm(vin)
         if (v.isNotEmpty()) {
             for (m in all) {
-                if (m.file == null) continue
                 for (n in m.notice) {
                     val k = norm(n)
                     if (k.isNotEmpty() && v.contains(k)) return m to RANK_GUESS
@@ -265,7 +263,7 @@ object CarModels {
         return byKey(sp.getString(K_MODEL, null))
     }
 
-    /** 手动选车型：只改本地显示的车模，不参与任何控车指令与能力判定 */
+    /** 手动选车型：只改本地显示的车辆图片，不参与任何控车指令与能力判定 */
     fun select(ctx: Context, m: CarModel) {
         ctx.getSharedPreferences(SP, Context.MODE_PRIVATE).edit()
             .putString(K_MODEL, m.key)

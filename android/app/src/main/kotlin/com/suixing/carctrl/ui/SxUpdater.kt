@@ -48,10 +48,10 @@ import java.security.MessageDigest
  */
 object SxUpdater {
     /**
-     * 本工程为独立版本线（1.0 起独立编号），主线仓库的更新清单不能用于本包，
-     * 否则会把主线包当成新版本提示下载覆盖。接上本工程自己的更新源之前保持关闭。
+     * 星驭独立版本线使用本仓库 main 分支的 update/update.json 与 GitHub Release 资产，
+     * 清单和 APK 均由正式发布流程回填，可启用启动静默检查与手动检查。
      */
-    const val LINK_READY = false
+    const val LINK_READY = true
 
     private const val TAG = "sxupdate"
     private const val OWNER = "Sunchilly"

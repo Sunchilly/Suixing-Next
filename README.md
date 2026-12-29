@@ -1,8 +1,8 @@
 # 星驭 · 车载助手
 
-> **状态：v1.0.0 正式首发。** 私有仓库，不接 PR；问题走应用内「意见反馈」，回复尽力而为。
+> **状态：v1.0.1 正式版。** 私有仓库，不接 PR；问题走应用内「意见反馈」，回复尽力而为。
 
-![version](https://img.shields.io/badge/version-1.0.0-6EF2C8)
+![version](https://img.shields.io/badge/version-1.0.1-6EF2C8)
 ![platform](https://img.shields.io/badge/Android-8.0%2B-3DDC84)
 ![license](https://img.shields.io/badge/license-MIT-77818F)
 
@@ -10,12 +10,12 @@
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | **v1.0.0**（versionCode 357） |
+| 当前版本 | **v1.0.1**（versionCode 360） |
 | 应用显示名 | 星驭 |
 | 包名 | `com.suixing.carctrl` |
 | 界面 | Kotlin + Jetpack Compose（无 WebView、无 H5 承载） |
 | 工程形态 | `Suixing-Next` 自包含仓库，不依赖外部目录 |
-| 适用车型 | 按账号名下车辆能力配置自动适配；车型图片按车辆档案识别，识别不准可在「我的 → 外观 → 车型」调整，只影响显示 |
+| 适用车型 | 按账号名下车辆能力配置自动适配；车型图片按车辆档案识别，识别不准可在「我的 → 车辆图片」调整，只影响显示 |
 
 逐版改动见 [CHANGELOG.md](./CHANGELOG.md)，构建细节见 [docs/BUILD.md](./docs/BUILD.md)。本项目为个人自用工具，与车辆品牌及其关联公司无隶属或授权关系。
 
@@ -57,7 +57,7 @@
 | **车型外观** | 按车型码自动匹配 `assets/status/*.webp` 静态车图，车况页与桌面小组件共用同一份图片；「我的 → 外观」可手动指定车型，只切换显示图片，不参与控车与能力位判断 |
 | **服务** | 底栏四页之一，内含「轨迹 / 维保 / 拍照」三段，相册并入「拍照」同屏：官方行程与里程油耗汇总、云端体检与保养进度、车外 `photograph` 与车内 `InCarPhoto` 下发、远程照片浏览（车外 / 车内分段，多页聚合单次最多 1000 条，按任务分组、按日期归类，组内 2×2 方位格，缺位显示「未拍」，支持手动刷新与大图预览） |
 | **桌面小组件** | 四套尺寸（车况与车控大卡 / 快捷迷你 / 四键横条 / 空调温度）；标准 AppWidget，任意桌面可加可缩放，点击即下发指令、不跳应用；15 分钟心跳，待机后仍刷新 |
-| **应用内更新** | 读 [`update/update.json`](./update/update.json) 比对版本：六源并行、单源 3 秒超时，有新版本即返回、无新版本最多复核 1.2 秒；下载带断点续传与多镜像兜底，装前严格校验体积与 SHA-256；启动静默检查（六小时节流），「我的 → 关于」可手动检查 |
+| **应用内更新** | 已接入本仓库 [`update/update.json`](./update/update.json) 与 GitHub Release：六源并行、单源 3 秒超时，有新版本即返回、无新版本最多复核 1.2 秒；下载带断点续传与多镜像兜底，装前严格校验体积与 SHA-256；启动静默检查（六小时节流），「我的 → 关于」可手动检查 |
 
 **能力边界汇总**
 
@@ -74,7 +74,6 @@
 | **近车解锁** | 信号不低于 **-65 dBm**（按模型反推约 **2 米内**） | 距离达标并**保持 3 秒**才下发解锁；解锁成功后 **3 分钟**内不重复下发（连续跳过 2 次则冷却拉到 10 分钟） |
 | **在场判定** | 链路保持**且**信号不低于 **-88 dBm**（按模型反推约 28 米；手机侧真实断链点通常更近，实际起作用的是「链路还在」） | 每轮轮询刷新一次「最后确认在场」时间戳，用作离车判据 |
 | **离车上锁** | 链路断开或信号转弱到门槛以下 | 距最后一次确认在场 **≥ 90 秒**，且车辆仍未锁才下发；成功进 **10 分钟**冷却，失败 **60 秒**后可重试 |
-| **连着 WiFi（在家 / 公司）** | 手机连着 WiFi 且信号强于 **-70 dBm** 判定为固定地点；已判定后要弱于 **-77 dBm** 才解除（留 7 dB 迟滞，避免在临界值来回抖） | 暂停主动探测，改为 **30 秒**慢检一轮；慢检期间仍刷新「最后确认在场」时间戳，所以暂停**绝不会**被当成离车去上锁。若车就在旁边（已连链路且信号强于 **-80 dBm**，或短扫到车机广播信号够强 / 还没绑定地址时扫到即算），则**不暂停**，按上面的距离规则正常自动解锁。WiFi 断开、信号转弱，或读不到 WiFi 信号值（如未给定位权限）时不做任何暂停，走常规判定 |
 | **不动作的情况** | — | 发动机运行中一律跳过解锁与上锁，熄火离车后才恢复 |
 
 RSSI 是负数，越接近 0 越强（-65 强于 -88），所以「够近」的门槛数值反而更高。按强度分三档看更直观：
@@ -122,12 +121,10 @@ RSSI 是负数，越接近 0 越强（-65 强于 -88），所以「够近」的�
 | 路径 | 说明 | 入库 |
 |---|---|---|
 | `android/app/src/main/kotlin/` | Compose 界面与车型选择逻辑 | ✅ |
-| `android/app/src/main/cpp/` | 旧版 glTF/GLB 渲染实现；当前发布包不启用、不打包 GLB 模型 | ✅ |
 | `android/app/src/main/java/` | 云端业务、BLE 数字钥匙、小组件 | ✅ |
 | `android/app/src/main/res/` | 布局、drawable、主题、四套小组件资源 | ✅ |
 | `android/app/src/main/assets/status/` | 车况页与小组件共用的车型 WebP 图片 | ✅ |
 | `android/app/build.gradle.kts` | 版本号唯一出处 | ✅ |
-| `web/3D/` | 旧版车型源模型库；当前发布包不打包 | ✅ |
 | `web/API.md` | 云端接口与认证说明（路径、认证、字段全公开，凭证除外） | ✅ |
 | `update/update.json` | 应用内更新的版本清单（公开可读，发布时按产物回填） | ✅ |
 | `docs/` | 构建、安装、安全、协作规范 | ✅ |
@@ -142,10 +139,10 @@ RSSI 是负数，越接近 0 越强（-65 强于 -88），所以「够近」的�
 
 ## 构建
 
-需要 JDK 17、Android SDK（`platforms;android-37` / `build-tools;37.0.0`）、NDK `27.3.13750724`、CMake `3.31.6`，以及签名密匙（`local/signing/carctrl.jks`）与接口凭证（`local/keys/appkeys.json`）：
+需要 JDK 17、Android SDK（`platforms;android-37` / `build-tools;37.0.0`），以及签名密匙（`local/signing/carctrl.jks`）与接口凭证（`local/keys/appkeys.json`）；钥匙预编译原生库随 `local/native` 与 `src/main/libs` 打包，不需要本机编译 C++。
 
 ```powershell
-pwsh -File tools\prepare-assets.ps1                     # 清理旧 GLB 目录、同步钥匙运行材料与原生库，并注入 SX_APPKEYS_JSON
+pwsh -File tools\prepare-assets.ps1                     # 同步钥匙运行材料与原生库，并注入 SX_APPKEYS_JSON
 $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot'
 gradle -p android :app:assembleRelease
 adb install -r android\app\build\outputs\apk\release\app-release.apk
@@ -156,7 +153,7 @@ adb install -r android\app\build\outputs\apk\release\app-release.apk
 发布一条命令走完「读源码版本号并交叉校验 → 校验 CHANGELOG 与已归档 APK → 由包现算体积与校验值生成更新清单 → 校验同名 tag 资产 → 提交 → 覆盖同名 tag → 推送」：
 
 ```powershell
-pwsh -File tools\publish.ps1 -VerName 1.0.0 -VerCode 357
+pwsh -File tools\publish.ps1 -VerName 1.0.1 -VerCode 360
 ```
 
 脚本不构建、不归档 APK：版本号唯一来源是 `android/app/build.gradle.kts`，`-VerName` / `-VerCode` 只用于交叉校验（不一致直接报错）；`update/update.json` 的 `versionCode` / `sizeBytes` / `sha256` 全部由 `dist\星驭-<版本>.apk` 现算，写完回读比对。远端已有同名 tag 资产时会比对字节数与 `sha256`，不一致即中止并提示「本地这个包不是线上那个文件」。首次发版还没有远端资产时加 `-SkipAssetCheck`；只想核对线上资产与本地包是否一致时用 `-CheckAssetOnly`。

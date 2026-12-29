@@ -27,13 +27,6 @@ $libRename = @{
 New-Dir $assets
 New-Dir $libs
 
-# 当前车况页与桌面小组件使用 status/*.webp 静态车图；旧 GLB 模型不再打包。
-# 清理历史构建目录，避免本地残留模型被 mergeAssets 带进 APK。
-$legacyModelDir = Join-Path $assets '3D'
-if (Test-Path -LiteralPath $legacyModelDir) {
-    Remove-Item -LiteralPath $legacyModelDir -Recurse -Force
-}
-
 # 钥匙许可材料：先清掉打包目录里的旧副本，再按真源重建（避免旧命名残留）
 Get-ChildItem -LiteralPath $assets -File -ErrorAction SilentlyContinue |
     Where-Object { $_.Extension -in '.cywall', '.sxkey' } |
@@ -48,9 +41,7 @@ if (Test-Path $keyAssets) {
     }
 }
 
-# 原生库：同样先清空打包目录里的 so，再从真源按原名重建
-# 注意：libc++_shared.so 由 NDK 与 -DANDROID_STL=c++_shared 提供，复制进来会与 CMake 产物在
-# mergeNativeLibs 阶段撞成「2 files found with path lib/arm64-v8a/libc++_shared.so」，因此跳过。
+# 原生库：同样先清空打包目录里的 so，再从真源按原名重建。
 Get-ChildItem -LiteralPath $libs -Recurse -File -Filter *.so -ErrorAction SilentlyContinue |
     ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }
 $libCount = 0

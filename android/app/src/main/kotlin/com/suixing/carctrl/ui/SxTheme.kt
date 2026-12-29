@@ -50,7 +50,7 @@ object SxTokens {
     val bleAccentSoft = Color(0x1F0FA9C9)
     val idleDot = Color(0xFF9AA3AF)          // 中性灰点：未连接/未就绪
     val scrim = Color(0x66000000)           // 图片/浮层遮罩
-    val glassFillDark = Color(0x33FFFFFF)   // 车模悬浮胶囊（深色主题）
+    val glassFillDark = Color(0x33FFFFFF)   // 车辆图片悬浮胶囊（深色主题）
     val glassFillLight = Color(0x2E0B0E14)
     val glassLabelDark = Color(0xFFF2F5F9)
     val glassLabelLight = Color(0xFF14181F)

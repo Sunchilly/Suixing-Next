@@ -91,7 +91,7 @@ POST /appserver/api/index/getCarData
 衍生接口：
 
 ```
-GET/POST /app2/api/car/location?carId=<>&token=<>                    # 位置
+GET/POST /app2/api/car/location?carId=<>&token=<>                    # 位置（当前车型实测为 BD09）
 GET/POST /app2/api/driving?carId=<>&token=<>                         # 行驶数据
 GET/POST /appserver/api/car/getControlActionHistory?carId=<>&token=<> # 控车历史
 ```

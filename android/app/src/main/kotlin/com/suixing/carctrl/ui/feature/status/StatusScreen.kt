@@ -95,13 +95,15 @@ fun StatusPage(onOpenLogin: () -> Unit = {}, refreshTick: Int = 0) {
 
     val snap = ui.snap
     val loading = ui.loading
-    val fallbackModel = remember { CarModels.selected(ctx) }
-    val model = ui.model ?: fallbackModel
+    val selectedModel = CarModels.selected(ctx)
+    val model = if (CarModels.isManual(ctx)) selectedModel else (ui.model ?: selectedModel)
     val hybrid = model.power != "fuel"
     val nick = SxPrefs.carNick(ctx)
 
     val bg = rememberAsset(ctx, "status/bg.webp")
-    val car = rememberAsset(ctx, "status/" + model.code + ".webp")
+    val car = remember(model.image) {
+        model.image?.let { loadAssetBitmap(ctx, "status/$it") }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(PageBase)) {
         val h = maxHeight
@@ -176,7 +178,7 @@ fun StatusPage(onOpenLogin: () -> Unit = {}, refreshTick: Int = 0) {
                         .aspectRatio(1120f / 630f),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("该车型暂无可视模型", fontSize = 12.sp, color = InkDim)
+                    Text("暂无车辆图片", fontSize = 12.sp, color = InkDim)
                 }
             }
 

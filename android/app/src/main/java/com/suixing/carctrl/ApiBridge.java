@@ -44,6 +44,8 @@ public class ApiBridge {
     private static volatile String kAppSecret = "";
     private static volatile String kRefreshClient = "";
     private static volatile boolean keysLoaded = false;
+    private static final java.util.concurrent.locks.ReentrantLock CONTROL_LOCK =
+            new java.util.concurrent.locks.ReentrantLock();
     private static final String SIGN_CHARS = "ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz2345678";
     /** 缺少凭证时的统一提示（前端会直接显示）。 */
     public static final String MSG_NO_CREDS = "缺少应用凭证：请按 docs/BUILD.md 用 local/keys/appkeys.json 构建安装包";
@@ -412,8 +414,6 @@ public class ApiBridge {
                 } catch (Throwable ignored) { SxLog.quiet("ApiBridge", ignored); }
                 return new JSONObject().put("ok", true).put("versionName", vn).put("versionCode", vc).toString();
             }
-                // WiFi 省电判据需要定位权限才能读到 WiFi 信号强度（Android 12+ 限制）
-                case "wifiPerm": return wifiPerm();
                 case "debugGet": return new JSONObject()
                         .put("ok", true)
                         .put("debug", ctx.getSharedPreferences("carctrl", Context.MODE_PRIVATE)
@@ -427,7 +427,7 @@ public class ApiBridge {
                             .put("msg", on ? "调试模式已开启（adb 诊断入口可用，用完记得关闭）"
                                     : "调试模式已关闭（诊断入口全部忽略）").toString();
                 }
-                case "control": return controlSmart(p).toString();
+                case "control": return controlLocked(p).toString();
                 case "state": return state().toString();
                 case "sendCode": return sendCode(p).toString();
                 case "login": return login(p).toString();
@@ -453,7 +453,7 @@ public class ApiBridge {
                 case "capabilities": return capabilities().toString();
                 case "capsParse": return capsParse(p).toString();
                 case "capsPreview": return capsPreview(p).toString();
-                case "exec": return controlSmart(p).toString();
+                case "exec": return controlLocked(p).toString();
                 case "driving": return driving(p).toString();
                 case "carLocation": return carLocation(p).toString();
                 case "trajectory": return trajectory(p).toString();
@@ -912,7 +912,17 @@ public class ApiBridge {
             SxLog.i(TAG, "capabilities(preview) => caps=" + caps.length() + " cfgLen=" + preview.length());
             return out;
         }
-        if (token().isEmpty() || carId().isEmpty()) { out.put("cmds", new JSONArray()); out.put("caps", new JSONObject()); return out; }
+        String vin = sp.getString("vin", "");
+        String cfg = sp.getString("cfg", "");
+        if (cfg.isEmpty() && !vin.isEmpty()) cfg = sp.getString("cfg_" + vin, "");
+        String fc = sp.getString("funCode", "");
+        if (fc.isEmpty() && !vin.isEmpty()) fc = sp.getString("funCode_" + vin, "");
+        JSONObject cachedCaps = CapsUtil.mergeCaps(CapsUtil.capsOf(cfg), CapsUtil.capsOf(fc));
+        if (token().isEmpty() || carId().isEmpty()) {
+            out.put("cmds", new JSONArray());
+            out.put("caps", cachedCaps);
+            return out;
+        }
         JSONObject f = new JSONObject().put("token", token()).put("carId", carId()).put("isNev", "0");
         JSONObject r = request(BASE + "/api/car/getControlInfo", "POST", form(f));
         final JSONArray cmds = new JSONArray();
@@ -930,19 +940,26 @@ public class ApiBridge {
         // 指令有效性：同一条返回里 valid=false 的指令（未开通/不适用）单独收一份，界面置灰而不是直接藏掉
         Set<String> invalid = new java.util.HashSet<>();
         CapsUtil.walkInvalid(d, invalid);
+        JSONObject remoteCaps = CapsUtil.capsOf(d);
         // 车辆功能配置（#能力位 0/1）：优先当前车缓存，缺失时按 VIN 取；仍为空则从车辆列表补一次
-        String cfg = sp.getString("cfg", "");
         if (cfg.isEmpty()) {
-            String vin = sp.getString("vin", "");
             if (!vin.isEmpty()) cfg = sp.getString("cfg_" + vin, "");
         }
-        if (cfg.isEmpty()) {
+        if (fc.isEmpty()) {
+            if (!vin.isEmpty()) fc = sp.getString("funCode_" + vin, "");
+        }
+        if (cfg.isEmpty() || fc.isEmpty()) {
             try {
                 cars();
                 cfg = sp.getString("cfg", "");
                 if (cfg.isEmpty()) {
-                    String vin = sp.getString("vin", "");
+                    vin = sp.getString("vin", "");
                     if (!vin.isEmpty()) cfg = sp.getString("cfg_" + vin, "");
+                }
+                fc = sp.getString("funCode", "");
+                if (fc.isEmpty()) {
+                    vin = sp.getString("vin", "");
+                    if (!vin.isEmpty()) fc = sp.getString("funCode_" + vin, "");
                 }
             } catch (Exception ignore) { SxLog.quiet("ApiBridge", ignore); }
         }
@@ -953,16 +970,17 @@ public class ApiBridge {
         // 车辆归属：自有车可下发，他人/共享车（belong=other）只读，避免替车主控车
         String belong = sp.getString("belong", "");
         if (belong.isEmpty()) {
-            String vin = sp.getString("vin", "");
             if (!vin.isEmpty()) belong = sp.getString("belong_" + vin, "");
         }
         boolean shared = "other".equalsIgnoreCase(belong.trim());
         out.put("belong", belong);
         out.put("perm", shared ? "shared" : "owner");
-        JSONObject caps = CapsUtil.capsOf(cfg);
+        JSONObject caps = CapsUtil.mergeCaps(CapsUtil.capsOf(cfg), CapsUtil.capsOf(fc));
+        CapsUtil.mergeCaps(caps, remoteCaps);
         out.put("caps", caps);
         SxLog.i(TAG, "capabilities => cmds=" + cmds.length() + " caps=" + caps.length()
-                + " invalid=" + invalid.size() + " belong=" + belong + " cfgLen=" + cfg.length());
+                + " invalid=" + invalid.size() + " belong=" + belong
+                + " cfgLen=" + cfg.length() + " fcLen=" + fc.length());
         return out;
     }
 
@@ -1113,6 +1131,21 @@ public class ApiBridge {
         return false;
     }
 
+    /** 应用内所有控车入口共用一把锁，避免界面连点、小组件和后台服务同时打到云端队列。 */
+    private JSONObject controlLocked(JSONObject p) throws Exception {
+        if (!CONTROL_LOCK.tryLock()) {
+            return new JSONObject()
+                    .put("ok", false)
+                    .put("busy", true)
+                    .put("msg", "上一条控车指令仍在执行，请等待车辆确认后再操作");
+        }
+        try {
+            return controlSmart(p);
+        } finally {
+            CONTROL_LOCK.unlock();
+        }
+    }
+
     /**
      * 控车统一入口：有扫码授权就走开放平台（不需要控车码、不需要短信 token）；
      * 开放平台没下发成功才回退云端主通道（带控车码那条）。
@@ -1249,7 +1282,23 @@ public class ApiBridge {
         JSONObject ex = request(BASE + "/app2/api/v3/control/execute?" + form(exf), "POST", "");
         if (photoCmd) SxLog.i("CarCtrlApi", "exec " + cmd + " resp code=" + ex.opt("code")
                 + " msg=" + ex.optString("msg", ""));
-        if (ex.optInt("code", -1) != 0) throw new Exception("指令下发失败：" + ex.optString("msg", "未知"));
+        if (ex.optInt("code", -1) != 0) {
+            String serverMsg = ex.optString("msg", "未知");
+            boolean queueBusy = ex.optInt("code", -1) == 999
+                    || serverMsg.contains("上一条")
+                    || serverMsg.contains("尚未执行完成")
+                    || serverMsg.contains("未完成");
+            if (queueBusy) {
+                return new JSONObject()
+                        .put("ok", false)
+                        .put("busy", true)
+                        .put("dispatched", true)
+                        .put("code", ex.opt("code"))
+                        .put("msg", "云端仍有上一条指令未完成，已阻止重复下发；请等待车辆响应或云端任务结束后再试")
+                        .put("serverMsg", serverMsg);
+            }
+            throw new Exception("指令下发失败：" + serverMsg);
+        }
         Object exd = ex.opt("data");
         String taskId = null;
         if (exd instanceof JSONObject) {
@@ -1290,8 +1339,9 @@ public class ApiBridge {
                     + "已提交云端，但车辆 25 秒内未开始执行；请确认车辆已真实通电（仅远程启动不够）且摄像头就绪，稍等云端任务结束后重试")
                 .put("taskId", taskId);
         }
-        return new JSONObject().put("ok", true).put("timeout", true)
-            .put("msg", "车辆未在 25 秒内响应（可能处于休眠或信号弱）").put("taskId", taskId);
+        return new JSONObject().put("ok", false).put("timeout", true).put("dispatched", true)
+            .put("msg", "指令已提交云端，但车辆 25 秒内未确认（可能休眠或信号弱）；请勿连续重复点击，等待车端执行或云端任务结束")
+            .put("taskId", taskId);
     }
 
     /** 行驶记录（GET，必须带 startDate；按天汇总里程） */
@@ -1641,21 +1691,6 @@ public class ApiBridge {
         }
         return new JSONObject().put("ok", miss.isEmpty()).put("missing", miss.size())
                 .put("msg", miss.isEmpty() ? "蓝牙权限已具备" : "已弹出蓝牙授权，请选择允许").toString();
-    }
-
-    /** WiFi 省电判据需要定位权限才能读到 WiFi 信号强度（Android 12+ 限制） */
-    private String wifiPerm() throws Exception {
-        boolean granted = ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                == android.content.pm.PackageManager.PERMISSION_GRANTED;
-        if (!granted && ctx instanceof android.app.Activity) {
-            try {
-                ((android.app.Activity) ctx).requestPermissions(
-                        new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION}, 3301);
-            } catch (Throwable ignored) { SxLog.quiet("ApiBridge", ignored); }
-        }
-        return new JSONObject().put("ok", true).put("granted", granted)
-                .put("msg", granted ? "定位权限已具备，WiFi 省电判据可用（系统定位也需开启）"
-                        : "已弹出定位授权，请选择「仅在使用中允许」；授权后连 WiFi 才会暂停探测").toString();
     }
 }
 

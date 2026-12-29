@@ -65,7 +65,38 @@ public final class CapsUtil {
                 try { collectCaps(new JSONObject(un.substring(a, b + 1)), out); } catch (Exception ignore) { SxLog.quiet("CapsUtil", ignore); }
             }
         }
+        collectFlatCaps(s, out);
         return out;
+    }
+
+    public static JSONObject capsOf(Object value) {
+        JSONObject out = new JSONObject();
+        collectCaps(value, out);
+        if (value instanceof String) collectFlatCaps((String) value, out);
+        return out;
+    }
+
+    /** 合并多来源能力位；后写入的来源优先，便于 funCode 覆盖旧车辆档案缓存。 */
+    public static JSONObject mergeCaps(JSONObject base, JSONObject extra) {
+        if (base == null) base = new JSONObject();
+        if (extra == null) return base;
+        Iterator<String> it = extra.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            try { base.put(k, extra.opt(k)); } catch (Exception ignore) { SxLog.quiet("CapsUtil", ignore); }
+        }
+        return base;
+    }
+
+    /** 兼容 #key=1;#key2=0 这类扁平 funCode 串。 */
+    private static void collectFlatCaps(String s, JSONObject out) {
+        if (s == null || s.indexOf('#') < 0) return;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("#([A-Za-z0-9_]+)\\s*[:=]\\s*([01])").matcher(s);
+        while (m.find()) {
+            try { out.put("#" + m.group(1), Integer.parseInt(m.group(2))); }
+            catch (Exception ignore) { SxLog.quiet("CapsUtil", ignore); }
+        }
     }
 
     public static void collectCaps(Object o, JSONObject out) {

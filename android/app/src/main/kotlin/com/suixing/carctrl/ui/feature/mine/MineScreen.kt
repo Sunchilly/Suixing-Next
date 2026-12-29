@@ -142,7 +142,7 @@ fun MinePage(onOpenLogin: () -> Unit) {
             SxKeyRow("车辆昵称", SxPrefs.carNick(ctx), showDivider = false)
             SxKeyRow("车牌", SxPrefs.plate(ctx).ifEmpty { "云端未下发" })
             SxKeyRow(
-                "车模",
+                "车辆图片",
                 model.name + (if (CarModels.isManual(ctx)) " · 手动" else " · 自动"),
                 onClick = { pickingModel = true }
             )
@@ -438,7 +438,7 @@ fun MinePage(onOpenLogin: () -> Unit) {
         val manual = CarModels.isManual(ctx)
         AlertDialog(
             onDismissRequest = { pickingModel = false },
-            title = { Text("车模外观") },
+            title = { Text("车辆外观") },
             text = {
                 Column(
                     Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())
@@ -449,14 +449,14 @@ fun MinePage(onOpenLogin: () -> Unit) {
                         fontSize = 10.5.sp, color = SxUi.InkDim
                     )
                     Spacer(Modifier.height(8.dp))
-                    CarModels.all.filter { it.file != null }.forEach { m ->
+                    CarModels.all.filter { it.image != null }.forEach { m ->
                         Row(
                             Modifier.fillMaxWidth()
                                 .clickable {
                                     CarModels.select(ctx, m)
                                     model = m
                                     pickingModel = false
-                                    toast(ctx, "车模：${m.name}（只改显示，不影响控车）")
+                                    toast(ctx, "车辆图片：${m.name}（只改显示，不影响控车）")
                                 }
                                 .padding(vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically

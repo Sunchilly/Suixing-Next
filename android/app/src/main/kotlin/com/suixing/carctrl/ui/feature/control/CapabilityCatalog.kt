@@ -59,7 +59,14 @@ internal object CapCatalog {
         // 车窗
         CapNode("winOpen", "开车窗", CapGroup.WINDOW, "OpenWindow", listOf("#windowBtn", "#windowOpen"), core = true),
         CapNode("winClose", "关车窗", CapGroup.WINDOW, "CloseWindow", listOf("#windowBtn", "#windowClose"), core = true),
-        CapNode("winSlit", "车窗留缝", CapGroup.WINDOW, "WindowSlit", listOf("#WindowSeamsBtn", "#windowWarping")),
+        CapNode(
+            "winSlit", "车窗留缝", CapGroup.WINDOW, "WindowSlit",
+            listOf(
+                "#WindowSeamsBtn", "#windowWarping", "#windowSeams", "#WindowSlit",
+                "#windowSlit", "#windowGap", "#WindowGap", "#windowWarp"
+            ),
+            core = true
+        ),
 
         // 空调（温度/风量走空调卡片，这里只放开关）
         CapNode("airOn", "开空调", CapGroup.AIR, "OpenAir", listOf("#airBtn", "#OSAirBtn")),
@@ -124,28 +131,52 @@ internal object CapCatalog {
     fun all(): List<CapNode> = stable + pendingOnly
 
     /** 实际展示的节点：按能力位过滤，pending 一律不展示 */
-    fun visible(caps: JSONObject?, bleOnly: Boolean = false): List<CapNode> =
-        stable.filter { allows(caps, it) }
+    fun visible(
+        caps: JSONObject?,
+        bleOnly: Boolean = false,
+        supportedCmds: Set<String> = emptySet()
+    ): List<CapNode> =
+        stable.filter { allows(caps, it, supportedCmds) }
             .filter { !bleOnly || it.cmd in bleCapable }
 
     /**
-     * 能力位判定：这台车的配置里有这个键且为 1 才显示；值为 0 或压根没有这个键都不显示。
+     * 能力位判定：能力位为 1 或控制指令清单明确包含该指令时显示；显式能力位为 0 优先隐藏。
      * core 基础指令不受配置缺失影响，避免配置没拉到时连解锁都点不了。
      */
-    fun allows(caps: JSONObject?, node: CapNode): Boolean {
+    fun allows(caps: JSONObject?, node: CapNode, supportedCmds: Set<String> = emptySet()): Boolean {
+        // 基础控车指令沿用既有口径：能力位缺失或为 0 都不在本地隐藏，避免配置来源异常时无法控车；
+        // 服务端返回 invalid 时仍由界面置灰/过滤。
+        if (node.core) return true
         if (caps != null) {
-            for (k in node.capKeys) if (caps.has(k) && caps.optInt(k, 0) == 1) return true
+            var explicitOff = false
+            for (k in node.capKeys) {
+                if (!caps.has(k)) continue
+                val v = caps.optInt(k, 0)
+                if (v == 1) return true
+                if (v == 0) explicitOff = true
+            }
+            if (explicitOff) return false
         }
-        return node.core
+        return node.cmd in supportedCmds
     }
 
     /** 当前通道下被能力位关掉的节点数（用于「已隐藏 N 项」提示，不能拿全部通道去比） */
-    fun deniedCount(caps: JSONObject?, bleOnly: Boolean = false): Int =
-        stable.count { (!bleOnly || it.cmd in bleCapable) && !allows(caps, it) }
+    fun deniedCount(
+        caps: JSONObject?,
+        bleOnly: Boolean = false,
+        supportedCmds: Set<String> = emptySet()
+    ): Int =
+        stable.count {
+            (!bleOnly || it.cmd in bleCapable) && !allows(caps, it, supportedCmds)
+        }
 
     /** 按分组聚合，保持枚举顺序；空组不返回 */
-    fun grouped(caps: JSONObject?, bleOnly: Boolean = false): List<Pair<CapGroup, List<CapNode>>> {
-        val nodes = visible(caps, bleOnly)
+    fun grouped(
+        caps: JSONObject?,
+        bleOnly: Boolean = false,
+        supportedCmds: Set<String> = emptySet()
+    ): List<Pair<CapGroup, List<CapNode>>> {
+        val nodes = visible(caps, bleOnly, supportedCmds)
         return CapGroup.values().map { g -> g to nodes.filter { it.group == g } }
             .filter { it.second.isNotEmpty() }
     }

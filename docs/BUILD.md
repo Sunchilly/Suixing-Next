@@ -97,12 +97,11 @@ pwsh -File tools\sdd-check.ps1
 ```powershell
 adb install -r dist\Suixing-UNI-V-5.3.4.apk
 adb shell am start -n com.suixing.carctrl/.ui.NativeMainActivity
-adb logcat -c; adb logcat | Select-String 'sxgl|sxgltf|sxphoto|CarWidget|CarCtrl'
+adb logcat -c; adb logcat | Select-String 'sxphoto|CarWidget|CarCtrl|CarCtrlNear'
 ```
 
 常用诊断：
 
-- 3D 首帧：`sxgltf` 打节点/网格/材质数与漆件、后视镜件明细
 - 相册：`sxphoto` 打聚合条数、翻页数与车内识别数
 - 小组件：`CarWidget` 打渲染失败与指令下发
 - 蓝牙：`CarCtrlBle`（链路与认证）、`CarCtrlNear`（近车判定与自动锁）

@@ -483,6 +483,7 @@ private data class VehicleLocation(
     val address: String,
     val timeText: String,
     val coords: Pair<Double, Double>?,
+    val coordSystem: CoordSystem = CoordSystem.GCJ02,
     val hasData: Boolean = true
 )
 
@@ -770,6 +771,11 @@ private fun resolveVehicleLocation(
         parsePoi(jstr(it, "endPoi").ifEmpty { jstr(it, "startPoi") })
     }
     val coords = snapshotCoords ?: tripCoords
+    val coordSystem = if (snapshotCoords != null) {
+        snapshot?.coordSystem ?: CoordSystem.GCJ02
+    } else {
+        CoordSystem.GCJ02
+    }
     val address = snapshot?.address?.takeIf { it.isNotBlank() }
         ?: trip?.let {
             jstr(it, "endAddr").ifEmpty { jstr(it, "startAddr") }
@@ -782,7 +788,12 @@ private fun resolveVehicleLocation(
     }?.takeIf { it.isNotEmpty() } ?: "位置时间未知"
 
     if (coords == null && address.isBlank()) return null
-    return VehicleLocation(address.ifBlank { "车辆最后位置" }, timeText, coords)
+    return VehicleLocation(
+        address = address.ifBlank { "车辆最后位置" },
+        timeText = timeText,
+        coords = coords,
+        coordSystem = coordSystem
+    )
 }
 
 private fun buildNavigationOptions(
@@ -793,27 +804,38 @@ private fun buildNavigationOptions(
     val coords = location.coords
 
     if (coords != null) {
-        val lat = coords.first
-        val lng = coords.second
-        val amapUri = Uri.parse("androidamap://route").buildUpon()
-            .appendQueryParameter("sourceApplication", "suixing")
-            .appendQueryParameter("dlat", lat.toString())
-            .appendQueryParameter("dlon", lng.toString())
-            .appendQueryParameter("dname", location.address)
-            .appendQueryParameter("dev", "0")
-            .appendQueryParameter("t", "0")
-            .build()
-        options += NavigationOption(
-            "高德地图",
-            Intent(Intent.ACTION_VIEW, amapUri).setPackage("com.autonavi.minimap")
-        )
+        val source = location.coordSystem
+        val gcj = GeoCoords.convert(coords.first, coords.second, source, CoordSystem.GCJ02)
+        val bd = GeoCoords.convert(coords.first, coords.second, source, CoordSystem.BD09)
+        val wgs = GeoCoords.convert(coords.first, coords.second, source, CoordSystem.WGS84)
+        fun coord(value: Double): String = String.format(Locale.US, "%.8f", value)
+
+        fun amapIntent(scheme: String): Intent {
+            val uri = Uri.parse(scheme).buildUpon()
+                .appendQueryParameter("sourceApplication", "suixing")
+                .appendQueryParameter("dlat", coord(gcj.lat))
+                .appendQueryParameter("dlon", coord(gcj.lng))
+                .appendQueryParameter("dname", location.address)
+                .appendQueryParameter("dev", "0")
+                .appendQueryParameter("t", "0")
+                .build()
+            return Intent(Intent.ACTION_VIEW, uri).setPackage("com.autonavi.minimap")
+        }
+
+        val amapPrimary = amapIntent("amapuri://route/plan/")
+        val amapFallback = amapIntent("androidamap://route")
+        val amapIntent = listOf(amapPrimary, amapFallback).firstOrNull { intent ->
+            runCatching { ctx.packageManager.resolveActivity(intent, 0) != null }
+                .getOrDefault(false)
+        } ?: amapPrimary
+        options += NavigationOption("高德地图", amapIntent)
 
         val baiduUri = Uri.parse("baidumap://map/direction").buildUpon()
             .appendQueryParameter(
                 "destination",
-                "latlng:$lat,$lng|name:${location.address}"
+                "latlng:${coord(bd.lat)},${coord(bd.lng)}|name:${location.address}"
             )
-            .appendQueryParameter("coord_type", "gcj02")
+            .appendQueryParameter("coord_type", "bd09ll")
             .appendQueryParameter("mode", "driving")
             .appendQueryParameter("src", "com.suixing.carctrl")
             .build()
@@ -825,7 +847,7 @@ private fun buildNavigationOptions(
         val tencentUri = Uri.parse("qqmap://map/routeplan").buildUpon()
             .appendQueryParameter("type", "drive")
             .appendQueryParameter("to", location.address)
-            .appendQueryParameter("tocoord", "$lat,$lng")
+            .appendQueryParameter("tocoord", "${coord(gcj.lat)},${coord(gcj.lng)}")
             .appendQueryParameter("referer", "Suixing")
             .build()
         options += NavigationOption(
@@ -833,9 +855,16 @@ private fun buildNavigationOptions(
             Intent(Intent.ACTION_VIEW, tencentUri).setPackage("com.tencent.map")
         )
 
-        val geoUri = Uri.parse("geo:$lat,$lng").buildUpon()
-            .appendQueryParameter("q", "$lat,$lng(${location.address})")
-            .build()
+        // 系统 geo Intent 标准坐标为 WGS84；有地址时优先地址检索，避免不同系统地图对 geo 坐标系解释不一致。
+        val geoUri = if (location.address.isNotBlank()) {
+            Uri.parse("geo:0,0").buildUpon()
+                .appendQueryParameter("q", location.address)
+                .build()
+        } else {
+            Uri.parse("geo:${coord(wgs.lat)},${coord(wgs.lng)}").buildUpon()
+                .appendQueryParameter("q", "${coord(wgs.lat)},${coord(wgs.lng)}")
+                .build()
+        }
         options += NavigationOption("系统地图", Intent(Intent.ACTION_VIEW, geoUri))
     } else {
         val geoUri = Uri.parse("geo:0,0").buildUpon()

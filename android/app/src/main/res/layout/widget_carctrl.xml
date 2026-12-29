@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   桌面小组件 · 大卡（4×2 横卡）：深靛蓝玻璃 + 电光薄荷强调。
-  左信息、右车模从卡边探出，车底压一层青绿氛围光；底部只留四枚最常用指令，留出呼吸。
+  左信息、右车辆图片从卡边探出，车底压一层青绿氛围光；底部只留四枚最常用指令，留出呼吸。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/w_root"

@@ -543,7 +543,7 @@ public final class BleBridge {
         return o;
     }
 
-    /** 开关「近车自动解锁」：开启后前台服务每 60 秒检测一次，断开时自动扫描重连，1~2 米内自动解锁。 */
+    /** 开关「近车自动解锁」：开启后前台服务持续检测，蓝牙信号达到阈值并保持 3 秒后自动解锁。 */
     public static JSONObject autoUnlock(Context context, boolean enable) throws Exception {
         JSONObject o = new JSONObject();
         try {
@@ -566,7 +566,7 @@ public final class BleBridge {
                     .put("intervalSec", com.suixing.carctrl.ble.NearUnlockService.intervalSec(context))
                     .put("msg", enable ? "近车自动解锁已开启：每 "
                             + com.suixing.carctrl.ble.NearUnlockService.intervalSec(context)
-                            + " 秒检测一次，约 1~2 米内自动解锁（发动机运行时不下发）"
+                            + " 秒检测一次，信号达到 -65 dBm 并持续 3 秒自动解锁（发动机运行时不下发）"
                             : "近车自动解锁已关闭");
         } catch (Throwable t) {
             o.put("ok", false).put("enabled", false).put("msg", "设置失败：" + t);

@@ -308,15 +308,26 @@ fun SxGlyphCell(
     busy: Boolean = false,
     warn: Boolean = false,
     enabled: Boolean = true,
+    dragging: Boolean = false,
     onClick: () -> Unit
 ) {
     Box(
         modifier
             .clip(SxUi.innerShape)
-            .background(if (busy) SxUi.AccentDim else Color(0x0AFFFFFF))
+            .background(
+                when {
+                    busy -> SxUi.AccentDim
+                    dragging -> Color(0x266EF2C8)
+                    else -> Color(0x0AFFFFFF)
+                }
+            )
             .border(
                 1.dp,
-                if (busy) Color(0x7A6EF2C8) else SxUi.InnerLine,
+                when {
+                    busy -> Color(0x7A6EF2C8)
+                    dragging -> SxUi.Accent
+                    else -> SxUi.InnerLine
+                },
                 SxUi.innerShape
             )
             .clickable(enabled = enabled && !busy) { onClick() }
@@ -326,14 +337,22 @@ fun SxGlyphCell(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             SxGlyph(
                 cmd,
-                tint = if (busy) SxUi.Accent else if (enabled) SxUi.Ink else SxUi.InkFaint,
+                tint = when {
+                    busy || dragging -> SxUi.Accent
+                    enabled -> SxUi.Ink
+                    else -> SxUi.InkFaint
+                },
                 modifier = Modifier.size(21.dp)
             )
             Spacer(Modifier.height(7.dp))
             Text(
                 if (busy) "下发中…" else label,
                 fontSize = 11.5.sp,
-                color = if (busy) SxUi.Accent else if (enabled) SxUi.Ink else SxUi.InkFaint
+                color = when {
+                    busy || dragging -> SxUi.Accent
+                    enabled -> SxUi.Ink
+                    else -> SxUi.InkFaint
+                }
             )
         }
         if (warn && !busy && enabled) {

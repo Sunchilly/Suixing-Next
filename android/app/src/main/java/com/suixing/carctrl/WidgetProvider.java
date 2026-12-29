@@ -68,7 +68,7 @@ public class WidgetProvider extends AppWidgetProvider {
     static void render(Context ctx, AppWidgetManager mgr, int widgetId) {
         try {
             RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_carctrl);
-            // 车模：与 App 内车况页同一张透明底 webp，从卡片右上角伸出去
+            // 车辆图片：与 App 内车况页同一张透明底 webp，从卡片右上角伸出去
             android.graphics.Bitmap car = WidgetCar.bitmap(ctx);
             if (car != null) v.setImageViewBitmap(R.id.w_car, car);
             v.setTextViewText(R.id.w_title, WidgetLogic.carNick(ctx));

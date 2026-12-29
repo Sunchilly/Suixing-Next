@@ -3,6 +3,7 @@ package com.suixing.carctrl.ui
 import android.content.Context
 import com.suixing.carctrl.CarState
 import org.json.JSONObject
+import java.util.Locale
 
 /**
  * 车况快照：与 `CarState` 判定口径一致，
@@ -41,6 +42,7 @@ data class CarSnapshot(
     val seriesName: String = "",
     val lat: Double? = null,
     val lng: Double? = null,
+    val coordSystem: CoordSystem = CoordSystem.GCJ02,
     val address: String = "",
     val updatedAt: String = "",
     val error: String? = null,
@@ -82,7 +84,7 @@ object CarData {
             plateFromCars(ctx, str(car, "carId"))
         }
 
-        val location = locationOf(car)
+        val location = locationOf(car, CoordSystem.GCJ02)
 
         val doors = listOf(
             "driverDoor" to "主驾", "passengerDoor" to "副驾",
@@ -195,16 +197,23 @@ object CarData {
         )
     }
 
-    /** 独立位置接口返回的是 carStatus/data 节点，只提取导航需要的坐标和地址。 */
-    fun locationFrom(root: JSONObject): CarSnapshot? {
+    /**
+     * 独立位置接口返回的是 carStatus/data 节点，只提取导航需要的坐标和地址。
+     * 该接口实测坐标为 BD09；若响应显式带坐标系字段，以字段为准。
+     */
+    fun locationFrom(
+        root: JSONObject,
+        defaultSystem: CoordSystem = CoordSystem.BD09
+    ): CarSnapshot? {
         val car = root.optJSONObject("carStatus")
             ?: root.optJSONObject("data")
             ?: root
-        val location = locationOf(car)
+        val location = locationOf(car, defaultSystem)
         if (location.lat == null && location.lng == null && location.address.isBlank()) return null
         return CarSnapshot(
             lat = location.lat,
             lng = location.lng,
+            coordSystem = location.coordSystem,
             address = location.address
         )
     }
@@ -212,14 +221,19 @@ object CarData {
     private data class LocationInfo(
         val lat: Double?,
         val lng: Double?,
-        val address: String
+        val address: String,
+        val coordSystem: CoordSystem
     )
 
-    private fun locationOf(car: JSONObject): LocationInfo {
+    private fun locationOf(
+        car: JSONObject,
+        defaultSystem: CoordSystem
+    ): LocationInfo {
         val locationNode = car.optJSONObject("location")
             ?: car.optJSONObject("carLocation")
             ?: car.optJSONObject("gps")
             ?: car.optJSONObject("position")
+        val coordSystem = detectCoordSystem(car, locationNode, defaultSystem)
         val textCoords = parseCoordinateText(
             str(car, "location", "carLocation", "gpsLocation", "position")
         )
@@ -250,7 +264,35 @@ object CarData {
                 )
             }.orEmpty()
         }
-        return LocationInfo(lat, lng, address)
+        return LocationInfo(lat, lng, address, coordSystem)
+    }
+
+    private fun detectCoordSystem(
+        car: JSONObject,
+        node: JSONObject?,
+        defaultSystem: CoordSystem
+    ): CoordSystem {
+        val objects = listOfNotNull(car, node)
+        val explicitKeys = objects.joinToString("|") { it.keys().asSequence().joinToString("|") }
+        val explicitText = objects.joinToString(" ") { obj ->
+            listOf(
+                "coordType", "coordinateType", "coordinateSystem",
+                "mapType", "gpsType", "coordSystem", "locationType"
+            ).mapNotNull { key -> obj.optString(key, "").takeIf { it.isNotBlank() } }
+                .joinToString(" ")
+        }.lowercase(Locale.US)
+
+        return when {
+            explicitKeys.contains(Regex("(^|[|])(bdLat|bdLng|bd_lat|bd_lng|baiduLat|baiduLng)([|]|$)")) ||
+                explicitText.contains("bd09") || explicitText.contains("baidu") -> CoordSystem.BD09
+
+            explicitKeys.contains(Regex("(^|[|])(gcjLat|gcjLng|gcj_lat|gcj_lng)([|]|$)")) ||
+                explicitText.contains("gcj02") || explicitText.contains("amap") ||
+                explicitText.contains("gaode") -> CoordSystem.GCJ02
+
+            explicitText.contains("wgs84") || explicitText.contains("gps") -> CoordSystem.WGS84
+            else -> defaultSystem
+        }
     }
 
     /** 车牌来自官方车辆列表接口（cars.data[].plateNumber），按 carId 对齐，取不到就用第一辆 */

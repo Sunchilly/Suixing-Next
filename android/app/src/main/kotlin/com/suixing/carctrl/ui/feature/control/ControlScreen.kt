@@ -11,6 +11,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,6 +39,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -44,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import kotlin.math.hypot
 
 internal data class Cmd(
     val cmd: String,
@@ -61,8 +70,73 @@ internal val bleCapable = setOf(
     "RemoteSearchCar", "OpenTrunk", "CloseTrunk"
 )
 
-/** 首页宫格：只留每台车最常用的六条，其余按能力分组往下排 */
-private val quickIds = setOf("unlock", "lock", "winOpen", "winClose", "search", "trunkOpen")
+/** 默认宫格顺序：常用指令在前，其余按能力目录顺序追加 */
+private val quickOrder = listOf("unlock", "lock", "winOpen", "winClose", "search", "trunkOpen")
+private val quickIds = quickOrder.toSet()
+private const val CONTROL_PREFS = "carctrl"
+private const val CONTROL_ORDER_KEY = "control_button_order_v1"
+
+private class GridDragState {
+    var dragId by mutableStateOf<String?>(null)
+    var deltaX by mutableStateOf(0f)
+    var deltaY by mutableStateOf(0f)
+    var suppressClick by mutableStateOf(false)
+    var startPointerRoot = Offset.Zero
+    var pointerRoot = Offset.Zero
+    val bounds = mutableStateMapOf<String, Rect>()
+}
+
+private fun loadControlOrder(ctx: android.content.Context): List<String> =
+    ctx.getSharedPreferences(CONTROL_PREFS, android.content.Context.MODE_PRIVATE)
+        .getString(CONTROL_ORDER_KEY, null)
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?: emptyList()
+
+private fun saveControlOrder(ctx: android.content.Context, ids: List<String>) {
+    ctx.getSharedPreferences(CONTROL_PREFS, android.content.Context.MODE_PRIVATE)
+        .edit()
+        .putString(CONTROL_ORDER_KEY, ids.joinToString(","))
+        .apply()
+}
+
+private fun Modifier.reorderableGridItem(
+    id: String,
+    busy: String,
+    state: GridDragState,
+    onMove: (String, String) -> Unit,
+    onDragEnd: () -> Unit
+): Modifier = this
+    .onGloballyPositioned { state.bounds[id] = it.boundsInRoot() }
+    .pointerInput(id, busy) {
+        detectDragGesturesAfterLongPress(
+            onDragStart = { offset ->
+                if (busy.isNotEmpty()) return@detectDragGesturesAfterLongPress
+                val bounds = state.bounds[id] ?: return@detectDragGesturesAfterLongPress
+                state.dragId = id
+                state.deltaX = 0f
+                state.deltaY = 0f
+                state.suppressClick = true
+                state.startPointerRoot = bounds.topLeft + offset
+                state.pointerRoot = state.startPointerRoot
+            },
+            onDragEnd = { onDragEnd() },
+            onDragCancel = { onDragEnd() },
+            onDrag = { change, amount ->
+                if (state.dragId != id) return@detectDragGesturesAfterLongPress
+                change.consume()
+                state.deltaX += amount.x
+                state.deltaY += amount.y
+                state.pointerRoot = state.startPointerRoot + Offset(state.deltaX, state.deltaY)
+                if (hypot(state.deltaX, state.deltaY) > 12f) state.suppressClick = true
+                val target = state.bounds.entries.firstOrNull { (key, rect) ->
+                    key != id && rect.contains(state.pointerRoot)
+                }?.key
+                if (target != null) onMove(id, target)
+            }
+        )
+    }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -94,6 +168,9 @@ fun ControlPage(
     // 共享车只读 + 未开通指令隐藏：两道闸都在 capabilities 里一次带回来
     var shared by remember { mutableStateOf(false) }
     var invalid by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var supportedCmds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var buttonOrder by remember { mutableStateOf(loadControlOrder(ctx)) }
+    val drag = remember { GridDragState() }
     LaunchedEffect(reload) {
         val r = runCatching { CarApi.capabilities(ctx) }.getOrNull()
         caps = r?.optJSONObject("caps")
@@ -106,29 +183,51 @@ fun ControlPage(
             if (s.isNotEmpty()) bad.add(s)
         }
         invalid = bad
+        val cmds = r?.optJSONArray("cmds")
+        val supported = HashSet<String>()
+        if (cmds != null) for (i in 0 until cmds.length()) {
+            val s = cmds.optString(i, "").trim()
+            if (s.isNotEmpty()) supported.add(s)
+        }
+        supportedCmds = supported
     }
 
     val runCmd: (Cmd) -> Unit = { c ->
-        busy = c.id
-        scope.launch {
-            val r = CarApi.control(ctx, c.cmd, c.params)
-            busy = ""
-            val ok = r.optBoolean("ok", false)
-            // 灯类指令下发成功就同步车模：开灯/闪灯/灯光秀能让车况页的车灯跟着亮
-            if (ok) SxLights.noteCommand(ctx, c.cmd, c.params)
-            toast(ctx, if (ok) "${c.label}已下发" else "${c.label}失败：" +
-                jstr(r, "msg", "error").ifEmpty { "车辆未响应" })
+        if (busy.isEmpty()) {
+            busy = c.id
+            scope.launch {
+                val r = CarApi.control(ctx, c.cmd, c.params)
+                busy = ""
+                val ok = r.optBoolean("ok", false)
+                val timeout = r.optBoolean("timeout", false)
+                val msg = jstr(r, "msg", "error").ifEmpty { "车辆未响应" }
+                toast(
+                    ctx,
+                    when {
+                        ok -> "${c.label}已下发"
+                        timeout -> "${c.label}未确认：$msg"
+                        r.optBoolean("busy", false) -> msg
+                        else -> "${c.label}失败：$msg"
+                    }
+                )
+            }
         }
     }
 
     // 能力位过滤之后是「能用的」，本车没有的一律不渲染，不留灰按钮
-    val groups = CapCatalog.grouped(caps, mode == "ble")
+    val groups = CapCatalog.grouped(caps, mode == "ble", supportedCmds)
     val usable = groups.flatMap { it.second }
         .filterNot { shared || it.cmd in invalid }
-    val quick = usable.filter { it.id in quickIds }
-    val rest = groups
-        .map { g -> g.first to g.second.filterNot { it.id in quickIds || shared || it.cmd in invalid } }
-        .filter { it.second.isNotEmpty() }
+    val visibleIds = usable.map { it.id }
+    val defaultOrder = quickOrder.filter { it in visibleIds } +
+        visibleIds.filterNot { it in quickIds }
+    val baseOrder = if (buttonOrder.isEmpty()) defaultOrder else buttonOrder
+    val mergedOrder = (baseOrder.filter { it in visibleIds } +
+        visibleIds.filterNot { it in baseOrder }).distinct()
+    LaunchedEffect(visibleIds.joinToString(",")) {
+        if (mergedOrder.isNotEmpty() && mergedOrder != buttonOrder) buttonOrder = mergedOrder
+    }
+    val orderedNodes = mergedOrder.mapNotNull { id -> usable.firstOrNull { it.id == id } }
 
     val subtitle = when {
         shared -> "共享车辆 · 仅可查看车况"
@@ -158,61 +257,78 @@ fun ControlPage(
             return@SxPage
         }
 
-        if (quick.isNotEmpty()) {
-            SxGlassCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "快捷控车",
-                        modifier = Modifier.combinedClickable(
-                            onClick = {},
-                            onLongClick = { capsDlg = true }
-                        ),
-                        fontSize = 10.5.sp, letterSpacing = 1.7.sp, color = SxUi.InkDim
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text("长按可预览", fontSize = 10.sp, color = SxUi.InkFaint)
-                }
-                Spacer(Modifier.height(12.dp))
-                quick.map { CapCatalog.toCmd(it) }.chunked(3).forEachIndexed { i, row ->
-                    if (i > 0) Spacer(Modifier.height(9.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                        row.forEach { c ->
-                            SxGlyphCell(
-                                cmd = c.cmd, label = c.label, warn = c.warn,
-                                busy = busy == c.id,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                if (c.warn) pending = c else runCmd(c)
-                            }
-                        }
-                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
+        SxGlassCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "控车操作",
+                    modifier = Modifier.combinedClickable(
+                        onClick = {},
+                        onLongClick = { capsDlg = true }
+                    ),
+                    fontSize = 10.5.sp, letterSpacing = 1.7.sp, color = SxUi.InkDim
+                )
+                Spacer(Modifier.weight(1f))
+                Text("长按拖动排序", fontSize = 10.sp, color = SxUi.InkFaint)
             }
-        }
-
-        if (rest.isEmpty() && quick.isEmpty()) {
-            SxGlassCard {
+            Spacer(Modifier.height(12.dp))
+            if (orderedNodes.isEmpty()) {
                 Text(
                     "本车功能配置还没取到，先回车况页刷新一次；打开功能后这里会自动出现对应指令。",
                     fontSize = 11.5.sp, color = SxUi.InkDim
                 )
-            }
-        }
-
-        rest.forEach { (group, nodes) ->
-            SxGlassCard {
-                Text(group.title, fontSize = 10.5.sp, letterSpacing = 1.7.sp, color = SxUi.InkDim)
-                Spacer(Modifier.height(12.dp))
-                nodes.map { CapCatalog.toCmd(it) }.chunked(3).forEachIndexed { i, row ->
+            } else {
+                orderedNodes.map { CapCatalog.toCmd(it) }.chunked(3).forEachIndexed { i, row ->
                     if (i > 0) Spacer(Modifier.height(9.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                         row.forEach { c ->
+                            val dragging = drag.dragId == c.id
                             SxGlyphCell(
-                                cmd = c.cmd, label = c.label, warn = c.warn,
+                                cmd = c.cmd,
+                                label = c.label,
+                                warn = c.warn,
                                 busy = busy == c.id,
-                                modifier = Modifier.weight(1f)
+                                enabled = busy.isEmpty(),
+                                dragging = dragging,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .graphicsLayer {
+                                        if (dragging) {
+                                            translationX = drag.deltaX
+                                            translationY = drag.deltaY
+                                            scaleX = 1.04f
+                                            scaleY = 1.04f
+                                            shadowElevation = 12f
+                                        }
+                                    }
+                                    .reorderableGridItem(
+                                        id = c.id,
+                                        busy = busy,
+                                        state = drag,
+                                        onMove = { from, to ->
+                                            val current = buttonOrder.toMutableList()
+                                            val fromIndex = current.indexOf(from)
+                                            val toIndex = current.indexOf(to)
+                                            if (fromIndex >= 0 && toIndex >= 0) {
+                                                current.removeAt(fromIndex)
+                                                current.add(toIndex, from)
+                                                buttonOrder = current
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            if (drag.dragId != null) saveControlOrder(ctx, buttonOrder)
+                                            drag.dragId = null
+                                            drag.deltaX = 0f
+                                            drag.deltaY = 0f
+                                            drag.bounds.clear()
+                                            android.os.Handler(android.os.Looper.getMainLooper())
+                                                .postDelayed({ drag.suppressClick = false }, 250)
+                                        }
+                                    )
                             ) {
+                                if (drag.suppressClick) {
+                                    drag.suppressClick = false
+                                    return@SxGlyphCell
+                                }
                                 if (c.warn) pending = c else runCmd(c)
                             }
                         }
@@ -220,10 +336,10 @@ fun ControlPage(
                     }
                 }
             }
-        }
 
-        // 无感控车
-        SxGlassCard {
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(SxUi.InnerLine))
+            Spacer(Modifier.height(12.dp))
             Text("无感控车", fontSize = 10.5.sp, letterSpacing = 1.7.sp, color = SxUi.InkDim)
             Spacer(Modifier.height(6.dp))
             SwitchRow("近车自动解锁", ui.autoUnlock) { v ->
@@ -307,7 +423,10 @@ fun ControlPage(
                 Text("这条指令会立即作用于车辆，确认现在执行？", fontSize = 13.sp, color = SxUi.InkDim)
             },
             confirmButton = {
-                TextButton(onClick = { pending = null; runCmd(p) }) { Text("确认下发") }
+                TextButton(
+                    enabled = busy.isEmpty(),
+                    onClick = { pending = null; runCmd(p) }
+                ) { Text(if (busy.isNotEmpty()) "指令下发中" else "确认下发") }
             },
             dismissButton = {
                 TextButton(onClick = { pending = null }) { Text("取消") }
