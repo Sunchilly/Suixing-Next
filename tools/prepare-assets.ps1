@@ -2,8 +2,9 @@
 # 本地与 GitHub Actions 共用：pwsh -File tools\prepare-assets.ps1
 # 私密件（应用凭证）不写入仓库，由环境变量 SX_APPKEYS_JSON 注入或本地已存在则保留。
 #
-# 关键：仓库真源里原生库与许可材料一律用中性文件名，打包目录必须换成库内置的原名，
-# 否则原生侧按原名找不到文件，初始化会直接失败（完整性校验不过）。
+# 关键：打包目录里原生库与许可材料必须是库内置原名（libcywall_wrapper.so / libdkcore.so /
+# license-prod.cywall / 440ACCEE….cywall），否则原生侧按原名找不到文件，初始化会直接失败。
+# 真源里原名与中性名都可存在（两者字节相同），映射表只负责把中性名落成原名。
 [CmdletBinding()]
 param()
 
